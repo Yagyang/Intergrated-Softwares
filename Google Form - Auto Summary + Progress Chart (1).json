@@ -1,0 +1,453 @@
+{
+  "name": "Google Form - Auto Summary + Progress Chart",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Worth asking before building\n\n1. What is being tracked, and who reads the note?\n2. Is the note per response, or a weekly roll-up?\n3. Where does the data live, and is any of it sensitive?\n\nGoogle Forms styling is limited to a header image, colour and font. If it\nneeds to look properly designed, that is a different tool.",
+        "height": 256,
+        "width": 420,
+        "color": 7
+      },
+      "id": "1a7d236e-a011-4024-b093-93297dadc4ae",
+      "name": "N815",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        -112
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a9eee8ea-a550-4b09-8ce6-1c269b5d5427",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Six weeks of form responses, as they arrive from a Google Form.\n// Column names are the form questions verbatim, which is what the\n// Sheets node actually gives you.\n\nreturn [\n { json: { \"Timestamp\":\"2026-07-27T09:12:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-07-26\",\n   \"Sessions completed\":3,\"Target sessions\":4,\"Minutes practised\":95,\n   \"Confidence (1-10)\":4,\"What went well\":\"Got through the first two exercises without stopping\",\n   \"What was hard\":\"Ran out of time midweek, missed Wednesday\",\"Notes for next week\":\"Try mornings instead\" } },\n { json: { \"Timestamp\":\"2026-08-03T08:40:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-08-02\",\n   \"Sessions completed\":4,\"Target sessions\":4,\"Minutes practised\":130,\n   \"Confidence (1-10)\":5,\"What went well\":\"Mornings worked, hit all four\",\"What was hard\":\"Still slow on the third exercise\",\n   \"Notes for next week\":\"Keep mornings\" } },\n { json: { \"Timestamp\":\"2026-08-10T09:02:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-08-09\",\n   \"Sessions completed\":2,\"Target sessions\":4,\"Minutes practised\":55,\n   \"Confidence (1-10)\":3,\"What went well\":\"Nothing much, tough week\",\"What was hard\":\"Work travel, no routine\",\n   \"Notes for next week\":\"Shorter sessions might be more realistic\" } },\n { json: { \"Timestamp\":\"2026-08-17T08:55:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-08-16\",\n   \"Sessions completed\":4,\"Target sessions\":4,\"Minutes practised\":110,\n   \"Confidence (1-10)\":6,\"What went well\":\"Back on track, shorter sessions helped\",\"What was hard\":\"Third exercise still the sticking point\",\n   \"Notes for next week\":\"Spend more time on exercise three\" } },\n { json: { \"Timestamp\":\"2026-08-24T09:20:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-08-23\",\n   \"Sessions completed\":5,\"Target sessions\":4,\"Minutes practised\":145,\n   \"Confidence (1-10)\":7,\"What went well\":\"Extra session, exercise three finally clicked\",\"What was hard\":\"Bit sore after\",\n   \"Notes for next week\":\"Hold at four, do not overdo it\" } },\n { json: { \"Timestamp\":\"2026-08-31T08:30:00Z\",\"Name\":\"Jordan Ellis\",\"Week ending\":\"2026-08-30\",\n   \"Sessions completed\":4,\"Target sessions\":4,\"Minutes practised\":125,\n   \"Confidence (1-10)\":7,\"What went well\":\"Steady week, no drop off\",\"What was hard\":\"Nothing major\",\n   \"Notes for next week\":\"Same again\" } }\n];\n"
+      },
+      "id": "c4051abf-8ce1-4c0b-9d4d-89bb7d4688f7",
+      "name": "Sample Form Responses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2112,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Form Responses 1"
+        },
+        "event": "rowAdded",
+        "options": {}
+      },
+      "id": "31f96630-46ab-400e-a88e-0fc3c5242bbd",
+      "name": "New Form Response",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        1504
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Form Responses 1"
+        },
+        "options": {}
+      },
+      "id": "3936ad24-3c0d-42f2-90d0-03166e152249",
+      "name": "Read All Responses",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2112,
+        1504
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// A form submission arrives one row at a time, but a useful summary needs\n// history. Pull the person's previous entries so the note can say\n// \"up from 3\" instead of just \"4\".\n\nconst rows = $input.all().map(i => i.json)\n  .sort((a, b) => new Date(a[\"Week ending\"]) - new Date(b[\"Week ending\"]));\n\nconst latest = rows[rows.length - 1];\nconst prev   = rows[rows.length - 2] || null;\nconst name   = latest[\"Name\"];\nconst history = rows.filter(r => r[\"Name\"] === name);\n\nconst num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };\n\nconst delta = (a, b) => (a == null || b == null) ? null : a - b;\n\nconst sessions   = num(latest[\"Sessions completed\"]);\nconst target     = num(latest[\"Target sessions\"]);\nconst minutes    = num(latest[\"Minutes practised\"]);\nconst confidence = num(latest[\"Confidence (1-10)\"]);\n\nconst stats = {\n  sessions, target, minutes, confidence,\n  hit_target: sessions != null && target != null ? sessions >= target : null,\n  sessions_delta:   prev ? delta(sessions,   num(prev[\"Sessions completed\"])) : null,\n  minutes_delta:    prev ? delta(minutes,    num(prev[\"Minutes practised\"])) : null,\n  confidence_delta: prev ? delta(confidence, num(prev[\"Confidence (1-10)\"])) : null,\n  weeks_recorded: history.length,\n  weeks_target_hit: history.filter(r => num(r[\"Sessions completed\"]) >= num(r[\"Target sessions\"])).length,\n  avg_minutes: Math.round(history.reduce((a, r) => a + (num(r[\"Minutes practised\"]) || 0), 0) / history.length),\n  best_confidence: Math.max(...history.map(r => num(r[\"Confidence (1-10)\"]) || 0)),\n  trend_confidence: history.map(r => num(r[\"Confidence (1-10)\"])),\n  trend_sessions:   history.map(r => num(r[\"Sessions completed\"])),\n  trend_minutes:    history.map(r => num(r[\"Minutes practised\"])),\n  trend_labels:     history.map(r => r[\"Week ending\"])\n};\n\nreturn [{ json: { name, week_ending: latest[\"Week ending\"], latest, prev, stats, history } }];\n"
+      },
+      "id": "e0426baa-b709-4a77-b20a-4e6e2edd67b4",
+      "name": "Latest + History",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2336,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Give the model the numbers already worked out. Asking an LLM to do\n// arithmetic on raw rows is how summaries end up confidently wrong.\n\nconst { name, week_ending, latest, stats } = $json;\n\nconst facts = [\n  `Person: ${name}`,\n  `Week ending: ${week_ending}`,\n  `Sessions: ${stats.sessions} of ${stats.target} target` +\n    (stats.sessions_delta != null ? ` (${stats.sessions_delta >= 0 ? '+' : ''}${stats.sessions_delta} vs last week)` : ''),\n  `Minutes: ${stats.minutes}` +\n    (stats.minutes_delta != null ? ` (${stats.minutes_delta >= 0 ? '+' : ''}${stats.minutes_delta})` : ''),\n  `Confidence: ${stats.confidence} out of 10` +\n    (stats.confidence_delta != null ? ` (${stats.confidence_delta >= 0 ? '+' : ''}${stats.confidence_delta})` : ''),\n  `Target hit ${stats.weeks_target_hit} of ${stats.weeks_recorded} weeks recorded`,\n  `Average minutes across all weeks: ${stats.avg_minutes}`,\n  `What went well: ${latest[\"What went well\"] || 'not answered'}`,\n  `What was hard: ${latest[\"What was hard\"] || 'not answered'}`,\n  `Their note for next week: ${latest[\"Notes for next week\"] || 'not answered'}`\n].join('\\n');\n\nreturn [{ json: { facts, name, week_ending, stats } }];\n"
+      },
+      "id": "dda27d54-1534-4936-8040-451b2425e0c2",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2560,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.facts }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You write a short weekly progress note from figures that have already been calculated. Three short paragraphs: what happened this week, how it compares to previous weeks, and what they said they want to change. Use only the figures given, never calculate or infer new ones. Plain English, no bullet points, no headings, no em dashes, no preamble. Refer to the person by first name. If a figure is missing say so rather than guessing."
+            }
+          ]
+        }
+      },
+      "id": "26896bea-5898-4b25-8271-5d7b9adc4b13",
+      "name": "Claude: Write Note",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        2768,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-6",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "options": {
+          "maxTokensToSample": 700,
+          "temperature": 0.3
+        }
+      },
+      "id": "16ae03df-c9b4-4239-a09a-4354d39fca88",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        2768,
+        1936
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "dTp6rgpPjxTaG9KM",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Takes the note from the Claude node when it is enabled, and falls back\n// to a locally built one when it is not. Never reads name or stats off\n// $json, because that changes shape depending on which node ran last.\n\nconst src   = $('Build Prompt').first().json;\nconst stats = src.stats;\nconst name  = src.name;\nconst first = String(name || '').split(' ')[0] || 'They';\nconst latest = $('Latest + History').first().json.latest;\n\n// LLM output arrives as .text (chain) or .output. If either is present, use it.\nconst fromModel = $json.text || $json.output || (Array.isArray($json.content)\n  ? $json.content.filter(c => c.type === 'text').map(c => c.text).join('\\n')\n  : null);\n\nif (fromModel && String(fromModel).trim()) {\n  return [{ json: { note: String(fromModel).trim(), source: 'claude' } }];\n}\n\nconst dir = d => d == null ? 'unchanged' : d > 0 ? `up ${d}` : d < 0 ? `down ${Math.abs(d)}` : 'level';\nconst low = v => String(v || 'nothing').toLowerCase();\n\nconst note =\n`${first} completed ${stats.sessions} of ${stats.target} sessions this week, ${dir(stats.sessions_delta)} on last week, totalling ${stats.minutes} minutes. Confidence came in at ${stats.confidence} out of 10, ${dir(stats.confidence_delta)}.\n\nAcross ${stats.weeks_recorded} weeks recorded, ${first} has hit the target ${stats.weeks_target_hit} times, averaging ${stats.avg_minutes} minutes a week. Best confidence score so far is ${stats.best_confidence}.\n\n${first} said ${low(latest[\"What went well\"])} went well, and found ${low(latest[\"What was hard\"])} difficult. Plan for next week: ${latest[\"Notes for next week\"] || 'none given'}.`;\n\nreturn [{ json: { note, source: 'local fallback' } }];\n"
+      },
+      "id": "0b9842a0-361b-47fb-88ee-6390557d147b",
+      "name": "Note (Claude or fallback)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3056,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst s = $('Latest + History').first().json.stats;\n\nconst spark = (vals, max) => {\n  const blocks = '\\u2581\\u2582\\u2583\\u2584\\u2585\\u2586\\u2587\\u2588';\n  const m = max || Math.max(...vals.filter(v => v != null), 1);\n  return vals.map(v => v == null ? ' ' : blocks[Math.min(7, Math.round((v / m) * 7))]).join('');\n};\n\nreturn [{ json: {\n  note: $json.note,\n  note_source: $json.source,\n  chart: {\n    type: 'line, drawn natively in Google Sheets',\n    x_axis: s.trend_labels,\n    series: [\n      { name: 'Sessions completed', data: s.trend_sessions },\n      { name: 'Confidence (1-10)',  data: s.trend_confidence },\n      { name: 'Minutes practised',  data: s.trend_minutes }\n    ]\n  },\n  sparklines: {\n    sessions:   spark(s.trend_sessions),\n    confidence: spark(s.trend_confidence, 10),\n    minutes:    spark(s.trend_minutes)\n  }\n}}];\n"
+      },
+      "id": "a32e2742-3ebd-4479-952a-9fac831582c4",
+      "name": "Chart Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3216,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst s = $('Latest + History').first().json;\nconst sp = $json.sparklines || {};\n\nreturn [{ json: {\n  written_to_sheet: { tab: 'Summaries', row: { name: s.name, week_ending: s.week_ending, note: $json.note } },\n  emailed_to: 'REPLACE_recipient@client.com',\n  subject: `Weekly note - ${s.name} - week ending ${s.week_ending}`,\n  body: `${$json.note}\n\nSessions    ${sp.sessions || ''}\nConfidence  ${sp.confidence || ''}\nMinutes     ${sp.minutes || ''}\n\nFull chart in the tracker: https://docs.google.com/spreadsheets/d/REPLACE_SHEET_ID`\n}}];\n"
+      },
+      "id": "11b0f1e2-ac82-43ca-9835-8d90fbc99688",
+      "name": "Deliver",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3440,
+        1728
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Summaries"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "d50d2379-aa89-4e1e-8f22-4246c2b51a6a",
+      "name": "Append to Summaries Tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3648,
+        1616
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.emailed_to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "a2c6bb24-749f-420a-86d8-5999e2ebed6f",
+      "name": "Email the Note",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3648,
+        1824
+      ],
+      "webhookId": "3ac502d1-21ff-43d0-bd4a-34321c6744c9",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "### Worth asking before building\n\n1. What is being tracked, and who reads the note?\n2. Is the note per response, or a weekly roll-up?\n3. Where does the data live, and is any of it sensitive?\n\nGoogle Forms styling is limited to a header image, colour and font. If it\nneeds to look properly designed, that is a different tool.",
+        "height": 240,
+        "width": 420,
+        "color": 7
+      },
+      "id": "5cc52a33-fefd-45d4-aa11-28b0729091d3",
+      "name": "N",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1824,
+        1088
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Sample Form Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Form Responses": {
+      "main": [
+        [
+          {
+            "node": "Latest + History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Latest + History": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Claude: Write Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: Write Note": {
+      "main": [
+        [
+          {
+            "node": "Note (Claude or fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note (Claude or fallback)": {
+      "main": [
+        [
+          {
+            "node": "Chart Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chart Data": {
+      "main": [
+        [
+          {
+            "node": "Deliver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Form Response": {
+      "main": [
+        [
+          {
+            "node": "Read All Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read All Responses": {
+      "main": [
+        [
+          {
+            "node": "Latest + History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deliver": {
+      "main": [
+        [
+          {
+            "node": "Append to Summaries Tab",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email the Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Claude: Write Note",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "2d2bb390-9d29-4542-813d-cfd8cb5f3247",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "c5vUAzS3ExMj3F3J",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-07T22:40:27.329Z",
+      "createdAt": "2026-09-07T22:40:27.329Z",
+      "id": "51fhKNsmUcckbd4s",
+      "name": "google-forms"
+    },
+    {
+      "updatedAt": "2026-08-07T13:31:16.225Z",
+      "createdAt": "2026-08-07T13:31:16.225Z",
+      "id": "oyILiTinX3nSDY0T",
+      "name": "reporting"
+    }
+  ]
+}

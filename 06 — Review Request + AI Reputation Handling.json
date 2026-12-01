@@ -1,0 +1,856 @@
+{
+  "name": "06 — Review Request + AI Reputation Handling",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-reputation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a0bffa59-ef01-49b8-b052-31f86710ceed",
+      "name": "Deal Won / New Review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        512
+      ],
+      "webhookId": "3befffd7-0df1-494d-a2ed-e4c80a1f0701"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "94c285e9-a2c5-4bdc-81dd-20befec62e66",
+      "name": "Ack",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "db5c3acb-307f-46fb-acb1-667f68ed4662",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "OpportunityStatusUpdate"
+                  },
+                  {
+                    "id": "afd6bbac-1376-4dfb-adf5-abd23c920538",
+                    "leftValue": "={{ $json.body.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "won"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Deal won"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f4b07345-e815-4bd0-b1d5-9e4055db62c4",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "ReviewReceived"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Review received"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "4e8db837-3923-4a54-908b-c2c27b65db0d",
+      "name": "Route by Trigger",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        464,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "days"
+      },
+      "id": "4e06b325-13d7-4762-98bd-fde9e96d2e70",
+      "name": "Wait — 2 Days",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        288
+      ],
+      "webhookId": "a7f9c937-849e-4918-91f0-04ad3aaf98f0"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('Deal Won / New Review').item.json.body.contactId }}\",\n  \"message\": \"=Thanks again {{ $('Deal Won / New Review').item.json.body.contact.firstName }} \\u2014 glad we could help. If you've got 30 seconds, a quick Google review makes a big difference to us: GOOGLE_REVIEW_LINK_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "833aa616-8e5f-4db7-9ec5-15c7e90d3741",
+      "name": "GHL - Review Request SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        944,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 3,
+        "unit": "days"
+      },
+      "id": "76a07fda-2267-4d73-bb4b-d9fa20d6d73a",
+      "name": "Wait — 3 More Days",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1168,
+        288
+      ],
+      "webhookId": "f2828935-41b6-4d6d-8911-688fd28721b6"
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Deal Won / New Review').item.json.body.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f17ce3df-908c-4741-8be6-5e8d2a060444",
+      "name": "GHL - Get Contact (check tag)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1392,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "41c4793a-46b0-477c-bb5e-f098c5671914",
+              "leftValue": "={{ $json.contact.tags }}",
+              "operator": {
+                "type": "array",
+                "operation": "notContains"
+              },
+              "rightValue": "review-left"
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "50d9ed53-247c-43a9-ba84-799161497428",
+      "name": "Already Reviewed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"={{ $('Deal Won / New Review').item.json.body.contactId }}\",\n  \"subject\": \"Quick favour?\",\n  \"html\": \"<p>No pressure at all \\u2014 if you were happy with how it went, a short Google review would mean a lot.</p><p><a href=\\\"GOOGLE_REVIEW_LINK_REPLACE_ME\\\">Leave a review</a></p>\",\n  \"emailFrom\": \"SENDER_EMAIL_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "21d48fea-9bd8-4de1-a82d-a27469650976",
+      "name": "GHL - Review Nudge Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        224
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c5e13290-2d34-4c95-ac97-ea5a5d9d13ae",
+      "name": "Already Left One",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1824,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0.3,\n  \"max_tokens\": 400,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You handle public review responses for a UK service business.\\nReturn JSON with exactly these keys: sentiment (POSITIVE or NEGATIVE), score (0-10), theme (short phrase), suggestedReply (public reply text).\\nPOSITIVE = 4 or 5 stars. NEGATIVE = 1, 2 or 3 stars.\\nThe reply must be under 60 words, British English, never defensive, and must offer a direct route to fix it if negative.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Rating: {{ $json.body.review.rating }}\\nAuthor: {{ $json.body.review.author }}\\nReview: {{ $json.body.review.text }}\"\n    }\n  ],\n  \"response_format\": {\n    \"type\": \"json_object\"\n  }\n}",
+        "options": {}
+      },
+      "id": "b8911cce-d682-4e94-9258-7e2ce01d0d5e",
+      "name": "AI - Sentiment + Draft Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices[0].message.content;\nconst v = JSON.parse(raw);\nconst review = $('Deal Won / New Review').first().json.body.review;\nreturn [{ json: { ...v, ...review } }];"
+      },
+      "id": "756d6e8c-6e21-432c-9c4f-fd2cf3f072a7",
+      "name": "Parse Review Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b05172ec-ceb7-4315-ba11-f39e86936922",
+                    "leftValue": "={{ $json.sentiment }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "POSITIVE"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Promoter"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bc9ba9b6-6400-4c03-b9c9-0bc21fea2ec9",
+                    "leftValue": "={{ $json.sentiment }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "NEGATIVE"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Detractor"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "77d481c9-d600-4250-b8cf-33ced2ad7642",
+      "name": "Route by Sentiment",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1168,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Testimonials",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $now.toFormat('yyyy-MM-dd') }}",
+            "Author": "={{ $json.author }}",
+            "Rating": "={{ $json.rating }}",
+            "Review": "={{ $json.text }}",
+            "Theme": "={{ $json.theme }}",
+            "URL": "={{ $json.url }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "1556394b-ed5a-4cee-bc9a-148b4f19266f",
+      "name": "Sheets - Add Testimonial",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1424,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Parse Review Verdict').item.json.contactId }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"promoter\",\n    \"review-left\",\n    \"testimonial-given\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "1bdfd9e6-868e-4d29-92e5-4dcb132fb266",
+      "name": "GHL - Tag Promoter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1648,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#wins",
+          "mode": "name"
+        },
+        "text": "=:star2: *{{ $('Parse Review Verdict').item.json.rating }}-star review* from {{ $('Parse Review Verdict').item.json.author }}\n> {{ $('Parse Review Verdict').item.json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "2ee4c011-1e82-48a9-8d4a-9f7fa84c27a7",
+      "name": "Slack - Good Review",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1872,
+        528
+      ],
+      "webhookId": "6e20017e-c27f-4b42-9b43-b0c297371d50"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#reputation-alerts",
+          "mode": "name"
+        },
+        "text": "=:warning: *{{ $('Parse Review Verdict').item.json.rating }}-star review needs a response*\nAuthor: {{ $('Parse Review Verdict').item.json.author }}\nTheme: {{ $('Parse Review Verdict').item.json.theme }}\n> {{ $('Parse Review Verdict').item.json.text }}\n\n*Suggested reply:*\n> {{ $('Parse Review Verdict').item.json.suggestedReply }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "6fce1a1c-44e6-4084-9ac1-ebfc8097a375",
+      "name": "Slack - URGENT Bad Review",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1424,
+        784
+      ],
+      "webhookId": "2d863b6f-15da-4b93-9f77-ea9f3d283c66"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Parse Review Verdict').item.json.contactId }}/tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"=Service recovery \\u2014 {{ $('Parse Review Verdict').item.json.author }} ({{ $('Parse Review Verdict').item.json.rating }} stars)\",\n  \"body\": \"=Review: {{ $('Parse Review Verdict').item.json.text }}\\n\\nDraft reply: {{ $('Parse Review Verdict').item.json.suggestedReply }}\",\n  \"dueDate\": \"={{ $now.plus({ hours: 4 }).toISO() }}\",\n  \"completed\": false,\n  \"assignedTo\": \"USER_ID_MANAGER_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "f39bb5dd-6c82-41e3-b0d8-bdf10daa91a9",
+      "name": "GHL - Create Recovery Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1648,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Parse Review Verdict').item.json.contactId }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"detractor\",\n    \"service-recovery\",\n    \"review-left\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "8f0cc37d-594c-4020-a7c3-238a7401a060",
+      "name": "GHL - Tag Detractor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1872,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 06 — Review Request + AI Reputation Handling\n\nWon branch: 2-day wait → SMS ask → 3-day wait → checks whether they actually left one before nudging. That tag check is what stops you pestering happy customers.\n\nReview branch: AI returns structured JSON (`response_format: json_object`), parsed in a Code node, routed on sentiment.\n\n**Pinned:** trigger, AI.",
+        "height": 380,
+        "width": 540,
+        "color": 4
+      },
+      "id": "81794a8b-62ed-4631-af08-8d38ea3e112e",
+      "name": "Sticky Note a97e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "pinData": {
+    "Deal Won / New Review": [
+      {
+        "json": {
+          "body": {
+            "type": "ReviewReceived",
+            "contactId": "cnt_demo_620",
+            "contact": {
+              "firstName": "Tom",
+              "lastName": "Reeve"
+            },
+            "review": {
+              "rating": 2,
+              "author": "J. Patel",
+              "contactId": "cnt_demo_620",
+              "text": "Work itself was fine but nobody called me back for three days.",
+              "url": "https://g.page/r/demo/review"
+            }
+          }
+        }
+      }
+    ],
+    "AI - Sentiment + Draft Reply": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "{\"sentiment\":\"NEGATIVE\",\"score\":3,\"theme\":\"slow callback\",\"suggestedReply\":\"Thanks for the honest feedback, and sorry we left you waiting — that's on us and not how we run. I'd like to put it right; I'll call you today, or reach me directly on 0116 XXX XXXX.\"}"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Deal Won / New Review": {
+      "main": [
+        [
+          {
+            "node": "Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack": {
+      "main": [
+        [
+          {
+            "node": "Route by Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Trigger": {
+      "main": [
+        [
+          {
+            "node": "Wait — 2 Days",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI - Sentiment + Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait — 2 Days": {
+      "main": [
+        [
+          {
+            "node": "GHL - Review Request SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Review Request SMS": {
+      "main": [
+        [
+          {
+            "node": "Wait — 3 More Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait — 3 More Days": {
+      "main": [
+        [
+          {
+            "node": "GHL - Get Contact (check tag)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Get Contact (check tag)": {
+      "main": [
+        [
+          {
+            "node": "Already Reviewed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Reviewed?": {
+      "main": [
+        [
+          {
+            "node": "GHL - Review Nudge Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already Left One",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Sentiment + Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Review Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Review Verdict": {
+      "main": [
+        [
+          {
+            "node": "Route by Sentiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Sentiment": {
+      "main": [
+        [
+          {
+            "node": "Sheets - Add Testimonial",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack - URGENT Bad Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets - Add Testimonial": {
+      "main": [
+        [
+          {
+            "node": "GHL - Tag Promoter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Tag Promoter": {
+      "main": [
+        [
+          {
+            "node": "Slack - Good Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - URGENT Bad Review": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create Recovery Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Create Recovery Task": {
+      "main": [
+        [
+          {
+            "node": "GHL - Tag Detractor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "fac583d7-4187-4d85-9c55-c72e27a07ec5",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "8Vh04RC3gV0XKTFL",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:25:20.871Z",
+      "createdAt": "2026-09-02T14:25:20.871Z",
+      "id": "NvYCJSihKTC2LFYD",
+      "name": "Reputation"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

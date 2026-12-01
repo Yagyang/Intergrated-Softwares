@@ -1,0 +1,442 @@
+{
+  "name": "02 | Reply Handler and Auto-Scheduler (Demo)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Reply Handler — the half that removes the office entirely\n\nThe reminder going out is the easy bit. The cost is in what comes back: someone reads every reply and books it by hand.\n\nThis reads the reply, works out what the client actually meant, and takes the matching action:\n\n- **Confirmed** → job created, PO captured, site access notes attached\n- **Wants a different date** → three concrete alternatives offered automatically\n- **Reports a fault** → straight to the service desk, never auto-booked\n- **Out of office** → suppressed, retried after the return date\n- **Anything unclear** → a person, with the context pre-assembled\n\nRun it and look at the fourth reply. It mentions a fault, so the system deliberately refuses to book it.",
+        "height": 580,
+        "width": 420,
+        "color": 4
+      },
+      "id": "8fcbbd7d-0f49-4167-a2ea-9ffb9035ed0c",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e73b85c0-e6e9-458d-ac2c-f87df87e57f2",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        512,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "path": "maintenance-reply-inbound",
+        "options": {}
+      },
+      "id": "a8b3a781-539e-4f25-afb1-cecd88ca6b5f",
+      "name": "Inbound Reply Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        512,
+        304
+      ],
+      "webhookId": "a7f3c2e1-9b4d-4c8a-8e21-7f6b5d4c3a29"
+    },
+    {
+      "parameters": {
+        "jsCode": "// DEMO INBOX — in production this arrives from the Webhook node above\n// (GoHighLevel / Freshdesk / IMAP), not from here.\n\nconst replies = [\n  { from: 'facilities@staldwyn-trust.example', contract_id: 'AM-10241',\n    channel: 'email', subject: 'RE: Fire Alarm service due',\n    text: 'Yes that date works for us. PO number is 4471-A. Please ask the engineer to report to reception.' },\n\n  { from: 'ops@hartwellpark.example', contract_id: 'AM-10388',\n    channel: 'email', subject: 'RE: Intruder Alarm service',\n    text: 'Sorry, we are shut that week. Could we do the following Tuesday or Wednesday morning instead?' },\n\n  { from: 'manager@kingswaycare.example', contract_id: 'AM-10402',\n    channel: 'sms', subject: '',\n    text: 'Confirmed, morning slot is fine.' },\n\n  { from: 'estates@warwickvale.example', contract_id: 'AM-10501',\n    channel: 'email', subject: 'RE: service due',\n    text: 'Before we book anything - the panel has been showing a fault light since Friday and one detector in the hall is beeping. Is that covered under our contract or is it chargeable?' },\n\n  { from: 'tom.b@solihull-logistics.example', contract_id: 'AM-10610',\n    channel: 'email', subject: 'Out of Office',\n    text: 'I am currently out of the office until the 14th with limited access to email.' }\n];\n\nreturn replies.map((r) => ({ json: r }));\n"
+      },
+      "id": "68b6b451-3039-4152-909b-081631761a53",
+      "name": "Demo Inbox",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One shape regardless of channel: email, SMS, WhatsApp or portal.\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  return { json: {\n    contract_id: r.contract_id || 'UNKNOWN',\n    from: r.from || r.phone || 'unknown',\n    channel: r.channel || 'email',\n    subject: r.subject || '',\n    text: (r.text || r.body || '').trim(),\n    received_at: new Date().toISOString()\n  }};\n});\n"
+      },
+      "id": "114f0a5a-f40a-4b91-8452-9d2ab26efc31",
+      "name": "Normalise Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─────────────────────────────────────────────────────────────\n// INTENT CLASSIFIER (simulated for the demo)\n// In production this is an AI node with a prompt like:\n//\n//   \"Classify this reply to a maintenance booking as one of:\n//    CONFIRMED / RESCHEDULE / TECHNICAL_ISSUE / AUTO_REPLY / UNCLEAR.\n//    Extract any PO number, preferred dates and site access notes.\n//    Return JSON only.\"\n//\n// Keyword logic below so the demo runs with zero credentials.\n// ─────────────────────────────────────────────────────────────\n\nconst has = (t, words) => words.some((w) => t.includes(w));\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const t = r.text.toLowerCase();\n\n  let intent = 'UNCLEAR';\n  let confidence = 0.55;\n\n  if (has(t, ['out of office', 'out of the office', 'annual leave', 'away until', 'until the', 'automatic reply'])) {\n    intent = 'AUTO_REPLY'; confidence = 0.99;\n  } else if (has(t, ['fault', 'beeping', 'not working', 'chargeable', 'panel is', 'error'])) {\n    intent = 'TECHNICAL_ISSUE'; confidence = 0.93;\n  } else if (has(t, ['cannot', 'can not', 'shut that week', 'instead', 'another date', 'reschedule', 'sorry'])) {\n    intent = 'RESCHEDULE'; confidence = 0.9;\n  } else if (has(t, ['yes', 'confirmed', 'that works', 'fine', 'happy with', 'go ahead'])) {\n    intent = 'CONFIRMED'; confidence = 0.96;\n  }\n\n  const poMatch = r.text.match(/\\b(?:PO|P\\.O\\.)(?:\\s*(?:number|numbers|no\\.?|ref\\.?|reference|is|=|#|:))*\\s*([A-Za-z0-9][A-Za-z0-9\\/-]{2,})/i);\n  const accessNote = has(t, ['reception', 'gate', 'key', 'security', 'sign in'])\n    ? r.text.split(/[.!?]/).find((s) => /reception|gate|key|security|sign in/i.test(s)).trim()\n    : '';\n\n  return { json: { ...r,\n    intent: intent,\n    confidence: confidence,\n    po_number: poMatch ? poMatch[1] : '',\n    access_note: accessNote\n  }};\n});\n"
+      },
+      "id": "dae4cdb4-4b33-45ea-bd64-0c4d1c9af338",
+      "name": "Classify Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Swap point\n\nThis node is keyword logic so the demo runs with no API key. In the real build it is an AI node reading the reply properly — including the ones written badly, on a phone, at 6am.",
+        "height": 220,
+        "width": 340,
+        "color": 5
+      },
+      "id": "0c720df8-4770-49ad-961a-87600e6b4d7a",
+      "name": "AI Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1072,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.intent }}",
+              "rightValue": "CONFIRMED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "924314a2-af46-4103-a9f8-3937a85dbe94",
+      "name": "Confirmed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.intent }}",
+              "rightValue": "RESCHEDULE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "cd415e8d-67d7-40d9-a169-d7b2841b90f2",
+      "name": "Wants Reschedule",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Confirmed. Allocate, lock the slot, build the write-back payload.\n\nconst engineers = { 'AM-10241': 'M. Doyle', 'AM-10402': 'S. Patel' };\nconst day = 24 * 60 * 60 * 1000;\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const visit = new Date(Date.now() + 6 * day).toISOString().slice(0, 10);\n\n  return { json: { ...r,\n    booking_status: 'BOOKED',\n    visit_date: visit,\n    engineer: engineers[r.contract_id] || 'R. Okafor',\n    job_ref: 'JOB-' + r.contract_id + '-' + visit.replace(/-/g, ''),\n    alarmmaster_payload: {\n      contract_id: r.contract_id,\n      action: 'CREATE_JOB',\n      visit_date: visit,\n      po_number: r.po_number,\n      site_access_notes: r.access_note,\n      source: 'n8n auto-booking'\n    },\n    office_touches_required: 0\n  }};\n});\n"
+      },
+      "id": "117fa52e-905c-4974-ba79-bf763c74f20b",
+      "name": "Allocate and Book",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://alarmmaster-bridge.internal/jobs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.alarmmaster_payload }}",
+        "options": {}
+      },
+      "id": "1911aa6e-cd3a-4a81-9204-b2a6d63e44e7",
+      "name": "Create Job in AlarmMaster",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        64
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/notes",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { contract: $json.contract_id, note: 'Visit booked ' + $json.visit_date + ' - ' + $json.engineer } }}",
+        "options": {}
+      },
+      "id": "91b0a7b4-7494-49d7-b06d-1cdd14d411a7",
+      "name": "Update CRM Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        64
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {},
+      "id": "3af2a953-3cd9-4c05-90cc-e83efaa29bf4",
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2224,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Client wants a different date. Offer three concrete alternatives\n// rather than starting an email tennis match.\n\nconst day = 24 * 60 * 60 * 1000;\nconst nextWeekdays = (count) => {\n  const out = [];\n  let d = new Date(Date.now() + 8 * day);\n  while (out.length < count) {\n    if (d.getDay() !== 0 && d.getDay() !== 6) out.push(d.toISOString().slice(0, 10));\n    d = new Date(d.getTime() + day);\n  }\n  return out;\n};\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const options = nextWeekdays(3);\n  return { json: { ...r,\n    booking_status: 'AWAITING_CHOICE',\n    offered_dates: options,\n    reply_body: [\n      'No problem at all.',\n      '',\n      'Here are the next available slots for ' + r.contract_id + ':',\n      '  1) ' + options[0] + ' - 08:00 to 12:00',\n      '  2) ' + options[1] + ' - 08:00 to 12:00',\n      '  3) ' + options[2] + ' - 13:00 to 16:30',\n      '',\n      'Reply with 1, 2 or 3 and it is booked.'\n    ].join('\\n'),\n    office_touches_required: 0\n  }};\n});\n"
+      },
+      "id": "f5f01836-7269-4c55-82eb-1786657016a5",
+      "name": "Offer Three Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        272
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "9ec36573-1242-47db-942a-35babdfcbbcd",
+      "name": "Send Alternatives",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Anything the system should not answer alone goes to a person,\n// with the context already assembled so the call takes 60 seconds not 10 minutes.\n\nconst routing = {\n  TECHNICAL_ISSUE: 'Service desk - possible callout, check contract cover',\n  AUTO_REPLY: 'Suppress and retry after the return date - no human needed yet',\n  UNCLEAR: 'Office - read and reply manually'\n};\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  return { json: { ...r,\n    booking_status: 'ESCALATED',\n    routed_to: routing[r.intent] || 'Office',\n    handover_note: [\n      'Contract:   ' + r.contract_id,\n      'From:       ' + r.from + ' (' + r.channel + ')',\n      'Intent:     ' + r.intent + ' (confidence ' + r.confidence + ')',\n      'Message:    ' + r.text,\n      '',\n      'Suggested next step: ' + (routing[r.intent] || 'Review manually')\n    ].join('\\n')\n  }};\n});\n"
+      },
+      "id": "fcf0833d-a09f-451b-acfe-a24d78136030",
+      "name": "Escalate to Human",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        464
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "4e773680-386a-45c7-9515-5a0f45ef9d6e",
+      "name": "Office Queue",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        464
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Demo Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Inbox": {
+      "main": [
+        [
+          {
+            "node": "Normalise Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbound Reply Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalise Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Message": {
+      "main": [
+        [
+          {
+            "node": "Classify Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Intent": {
+      "main": [
+        [
+          {
+            "node": "Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Allocate and Book",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wants Reschedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wants Reschedule": {
+      "main": [
+        [
+          {
+            "node": "Offer Three Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate to Human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allocate and Book": {
+      "main": [
+        [
+          {
+            "node": "Create Job in AlarmMaster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Job in AlarmMaster": {
+      "main": [
+        [
+          {
+            "node": "Update CRM Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM Record": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Offer Three Slots": {
+      "main": [
+        [
+          {
+            "node": "Send Alternatives",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to Human": {
+      "main": [
+        [
+          {
+            "node": "Office Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "b5214aba-06dc-4884-b2b3-ed4549d49246",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "2REjbnzYDNCvKfZO",
+  "tags": []
+}

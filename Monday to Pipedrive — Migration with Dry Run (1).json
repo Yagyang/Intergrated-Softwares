@@ -1,0 +1,499 @@
+{
+  "name": "Monday to Pipedrive — Migration with Dry Run",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "9753a2fb-10a6-4647-a004-a9fbc79db20a",
+      "name": "Run migration",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        480,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "dry_run",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "s2",
+              "name": "board_id",
+              "value": "MONDAY_BOARD_ID",
+              "type": "string"
+            },
+            {
+              "id": "s3",
+              "name": "batch_size",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "s4",
+              "name": "owner_fallback",
+              "value": "PIPEDRIVE_USER_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "305691aa-a43f-4edb-a1a1-d3bd1c3cfb13",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        704,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"query($board:[ID!], $limit:Int!, $cursor:String) { boards(ids:$board) { name columns { id title type } items_page(limit:$limit, cursor:$cursor) { cursor items { id name created_at updated_at group { title } column_values { id text value type } } } } }\",\n  \"variables\": { \"board\": [\"{{ $json.board_id }}\"], \"limit\": {{ $json.batch_size }} }\n}",
+        "options": {}
+      },
+      "id": "10b9f8a2-abce-435e-83c0-0c63ddb18042",
+      "name": "Monday — board items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"query($board:[ID!]) { boards(ids:$board) { items_page(limit:100) { items { id updates { id body created_at creator { name } } } } } }\",\n  \"variables\": { \"board\": [\"{{ $('Settings').item.json.board_id }}\"] }\n}",
+        "options": {}
+      },
+      "id": "42dd6b07-4b28-495f-83c2-8ea6fe032c18",
+      "name": "Monday — updates and notes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday returns column values as loosely typed text plus a JSON blob.\n// Flatten to a predictable record before anything else touches it.\n\nconst res = $input.first().json;\nconst board = res.data.boards[0];\nconst cols = Object.fromEntries(board.columns.map(c => [c.id, c]));\n\nconst norm = (s) => String(s ?? '').trim();\nconst digits = (s) => norm(s).replace(/\\D/g, '').slice(-11);\nconst lower = (s) => norm(s).toLowerCase();\n\n// Company suffixes are the main cause of false duplicates.\nconst orgKey = (name) => lower(name)\n  .replace(/\\b(ltd|limited|llc|inc|plc|gmbh|pty|co|company|holdings|group)\\b/g, '')\n  .replace(/[^a-z0-9]/g, '');\n\nreturn board.items_page.items.map(item => {\n  const v = {};\n  for (const cv of item.column_values) {\n    v[cols[cv.id]?.title || cv.id] = { text: cv.text, raw: cv.value, type: cv.type };\n  }\n\n  const company = norm(v['Company']?.text || v['Account']?.text || item.name);\n  const contact = norm(v['Contact']?.text || v['Contact name']?.text);\n  const email   = lower(v['Email']?.text);\n  const phone   = digits(v['Phone']?.text);\n\n  return {\n    json: {\n      monday_id: item.id,\n      item_name: item.name,\n      stage_raw: item.group?.title,\n      company,\n      org_key: orgKey(company),\n      contact,\n      email,\n      phone,\n      value_raw: v['Value']?.text || v['Deal value']?.text || '',\n      close_date: v['Close date']?.text || v['Expected close']?.text || '',\n      owner: norm(v['Owner']?.text || v['Person']?.text),\n      created_at: item.created_at,\n      updated_at: item.updated_at,\n      source_columns: Object.keys(v)\n    }\n  };\n});"
+      },
+      "id": "0c81811b-1a0b-4ebd-9fa7-14d13aa77581",
+      "name": "Flatten Monday records",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "organization",
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {}
+      },
+      "id": "a56d110d-cc37-4551-b597-205999ad502c",
+      "name": "Pipedrive — existing orgs",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        944,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "getAll",
+        "returnAll": true,
+        "additionalFields": {}
+      },
+      "id": "67ab4b92-e4b2-4ff1-aef7-8aa5aa815ad2",
+      "name": "Pipedrive — existing people",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        944,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Map, dedupe, and split into three buckets: create, link to existing, or hold back.\n// Nothing ambiguous is created. Ambiguous rows go to a human.\n\nconst records = $('Flatten Monday records').all().map(i => i.json);\nconst orgs    = $('Pipedrive — existing orgs').all().map(i => i.json);\nconst people  = $('Pipedrive — existing people').all().map(i => i.json);\nconst cfg     = $('Settings').first().json;\n\nconst lower = s => String(s ?? '').trim().toLowerCase();\nconst orgKey = name => lower(name)\n  .replace(/\\b(ltd|limited|llc|inc|plc|gmbh|pty|co|company|holdings|group)\\b/g, '')\n  .replace(/[^a-z0-9]/g, '');\n\nconst orgIndex = new Map(orgs.map(o => [orgKey(o.name), o]));\nconst emailIndex = new Map(\n  people.flatMap(p => (p.email || []).map(e => [lower(e.value), p])).filter(([k]) => k)\n);\n\n// Monday groups are free text. This is the mapping the client signs off on.\nconst STAGE_MAP = {\n  'new lead': 1, 'leads': 1, 'incoming': 1,\n  'qualified': 2, 'discovery': 2,\n  'proposal sent': 3, 'quote': 3, 'proposal': 3,\n  'negotiation': 4,\n  'won': 'won', 'closed won': 'won',\n  'lost': 'lost', 'closed lost': 'lost'\n};\n\nconst parseMoney = s => {\n  const n = Number(String(s).replace(/[^0-9.-]/g, ''));\n  return Number.isFinite(n) && n !== 0 ? n : null;\n};\n\nconst create = [];\nconst conflicts = [];\n\n// Two Monday items pointing at the same company is normal and fine.\n// Two pointing at the same company with different contact emails is not.\nconst seen = new Map();\n\nfor (const r of records) {\n  const problems = [];\n\n  if (!r.company) problems.push('no company name');\n  if (!r.email && !r.phone) problems.push('no email or phone, cannot match a person');\n\n  const stageKey = lower(r.stage_raw);\n  const stage = STAGE_MAP[stageKey];\n  if (stage === undefined) problems.push(`stage \"${r.stage_raw}\" has no mapping`);\n\n  const value = parseMoney(r.value_raw);\n  if (r.value_raw && value === null) problems.push(`value \"${r.value_raw}\" could not be parsed`);\n\n  const existingOrg = orgIndex.get(r.org_key) || null;\n  const existingPerson = r.email ? emailIndex.get(r.email) || null : null;\n\n  const prior = seen.get(r.org_key);\n  if (prior && r.email && prior.email && prior.email !== r.email) {\n    problems.push(`same company as Monday item ${prior.monday_id} but a different contact email`);\n  }\n  seen.set(r.org_key, r);\n\n  const row = {\n    monday_id: r.monday_id,\n    company: r.company,\n    contact: r.contact,\n    email: r.email,\n    phone: r.phone,\n    monday_stage: r.stage_raw,\n    pipedrive_stage: stage ?? null,\n    value,\n    close_date: r.close_date || null,\n    owner: r.owner || cfg.owner_fallback,\n    org_action: existingOrg ? `link to org ${existingOrg.id}` : 'create org',\n    person_action: existingPerson ? `link to person ${existingPerson.id}` : 'create person',\n    existing_org_id: existingOrg?.id || null,\n    existing_person_id: existingPerson?.id || null\n  };\n\n  if (problems.length) conflicts.push({ ...row, problems: problems.join(' · ') });\n  else create.push(row);\n}\n\nreturn [{\n  json: {\n    dry_run: cfg.dry_run,\n    total: records.length,\n    ready: create.length,\n    held: conflicts.length,\n    create,\n    conflicts\n  }\n}];"
+      },
+      "id": "c7098fa8-61d5-4a41-bb16-6c0b550b380a",
+      "name": "Map, dedupe and check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.dry_run }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a89fb4da-d8db-4342-b676-86fc9e936f2d",
+      "name": "Dry run or live?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Preview: one row per record, showing exactly what would happen.\nconst d = $input.first().json;\nreturn [...d.create, ...d.conflicts].map(r => ({\n  json: { ...r, outcome: r.problems ? 'HELD' : 'WILL MIGRATE' }\n}));"
+      },
+      "id": "df296c79-c409-465e-afa7-86002a830e6f",
+      "name": "Build preview rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Migration preview",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "monday_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "c964f5f0-7fc8-445b-bfcc-55b7fe9322e7",
+      "name": "Preview sheet for sign-off",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2048,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.first().json.create.map(json => ({ json }));"
+      },
+      "id": "71c84874-35a8-48be-9b49-91a03dc99a48",
+      "name": "One item per record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "organization",
+        "name": "={{ $json.company }}",
+        "additionalFields": {}
+      },
+      "id": "94fbad89-2b8f-4372-95d7-c9c82eba2c0e",
+      "name": "Create organisation",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        2048,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "name": "={{ $('One item per record').item.json.contact || $('One item per record').item.json.company }}",
+        "additionalFields": {
+          "email": "={{ $('One item per record').item.json.email }}",
+          "org_id": "={{ $('One item per record').item.json.existing_org_id || $json.id }}",
+          "phone": "={{ $('One item per record').item.json.phone }}"
+        }
+      },
+      "id": "e19b26cc-5b25-4b39-a560-fcc759133c7c",
+      "name": "Create person",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        2272,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "title": "={{ $('One item per record').item.json.company }} — migrated",
+        "additionalFields": {
+          "person_id": "={{ $json.id }}",
+          "stage_id": "={{ $('One item per record').item.json.pipedrive_stage }}",
+          "value": "={{ $('One item per record').item.json.value }}"
+        }
+      },
+      "id": "a143781a-e6fc-4008-8e7f-4c9b274368d7",
+      "name": "Create deal",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        2496,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Written on every run, dry or live. This sheet is the migration's audit trail.\nconst d = $('Map, dedupe and check').first().json;\nreturn d.conflicts.map(json => ({ json: { ...json, run_at: new Date().toISOString() } }));"
+      },
+      "id": "74549570-e026-4185-be3a-b42282c0723b",
+      "name": "Held back for review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Conflicts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "ac829a17-65b3-42fb-a70f-a1d7f1366720",
+      "name": "Conflict sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1824,
+        400
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run migration": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Monday — board items",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Monday — updates and notes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Pipedrive — existing orgs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Pipedrive — existing people",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday — board items": {
+      "main": [
+        [
+          {
+            "node": "Flatten Monday records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten Monday records": {
+      "main": [
+        [
+          {
+            "node": "Map, dedupe and check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map, dedupe and check": {
+      "main": [
+        [
+          {
+            "node": "Dry run or live?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Held back for review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry run or live?": {
+      "main": [
+        [
+          {
+            "node": "Build preview rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One item per record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build preview rows": {
+      "main": [
+        [
+          {
+            "node": "Preview sheet for sign-off",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per record": {
+      "main": [
+        [
+          {
+            "node": "Create organisation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create organisation": {
+      "main": [
+        [
+          {
+            "node": "Create person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create person": {
+      "main": [
+        [
+          {
+            "node": "Create deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Held back for review": {
+      "main": [
+        [
+          {
+            "node": "Conflict sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "13e3fd93-080d-4c79-b802-5e6688c1706c",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "aGj2MmLENqXNY62V",
+  "tags": []
+}

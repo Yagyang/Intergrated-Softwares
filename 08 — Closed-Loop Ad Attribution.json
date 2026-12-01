@@ -1,0 +1,595 @@
+{
+  "name": "08 — Closed-Loop Ad Attribution",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 6
+            }
+          ]
+        }
+      },
+      "id": "fac2b69d-d05e-49fe-b8c8-355881cd174c",
+      "name": "Daily — 06:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/act_AD_ACCOUNT_ID/insights",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "level",
+              "value": "campaign"
+            },
+            {
+              "name": "fields",
+              "value": "campaign_id,campaign_name,spend,impressions,clicks"
+            },
+            {
+              "name": "date_preset",
+              "value": "yesterday"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer META_ACCESS_TOKEN_REPLACE_ME"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "beb9463b-c06d-4794-a011-1d87f8c5d963",
+      "name": "Meta Ads - Yesterday",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        208,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://googleads.googleapis.com/v17/customers/GOOGLE_ADS_CUSTOMER_ID/googleAds:searchStream",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GOOGLE_OAUTH_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "developer-token",
+              "value": "GOOGLE_ADS_DEV_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"SELECT campaign.id, campaign.name, metrics.cost_micros, metrics.clicks, metrics.impressions FROM campaign WHERE segments.date DURING YESTERDAY\"\n}",
+        "options": {}
+      },
+      "id": "ba7a661f-c51d-4ea9-96a3-d67d9bda5517",
+      "name": "Google Ads - Yesterday",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        208,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "LOCATION_ID_REPLACE_ME"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "date",
+              "value": "={{ $now.minus({ days: 60 }).toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7ae54588-14a1-4307-aa72-c3924b119fb7",
+      "name": "GHL - Opportunities (60d)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        208,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "0a5347ee-6027-4110-974a-dd1f1bc447ac",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        448,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Joins ad spend to closed revenue on the opportunity source field.\n// This is the whole point of the workflow - keep it readable.\nconst meta = $('Meta Ads - Yesterday').first().json.data || [];\nconst gads = ($('Google Ads - Yesterday').first().json.results || []).map(r => ({\n  campaign_name: r.campaign?.name,\n  spend: Number(r.metrics?.costMicros || 0) / 1e6,\n  clicks: Number(r.metrics?.clicks || 0),\n  impressions: Number(r.metrics?.impressions || 0),\n  channel: 'Google',\n}));\nconst opps = $('GHL - Opportunities (60d)').first().json.opportunities || [];\n\nconst rows = [\n  ...meta.map(c => ({\n    channel: 'Meta',\n    campaign: c.campaign_name,\n    spend: parseFloat(c.spend || 0),\n    clicks: Number(c.clicks || 0),\n    impressions: Number(c.impressions || 0),\n  })),\n  ...gads.map(c => ({\n    channel: c.channel, campaign: c.campaign_name,\n    spend: c.spend, clicks: c.clicks, impressions: c.impressions,\n  })),\n];\n\nconst round = n => Math.round(n * 100) / 100;\n\nreturn rows.map(r => {\n  const matched = opps.filter(o => o.source === r.campaign);\n  const won = matched.filter(o => o.status === 'won');\n  const revenue = won.reduce((s, o) => s + Number(o.monetaryValue || 0), 0);\n  return { json: {\n    date: $now.minus({ days: 1 }).toFormat('yyyy-MM-dd'),\n    ...r,\n    spend: round(r.spend),\n    leads: matched.length,\n    won: won.length,\n    revenue: round(revenue),\n    cpl: round(r.spend / Math.max(matched.length, 1)),\n    cac: round(r.spend / Math.max(won.length, 1)),\n    roas: round(revenue / Math.max(r.spend, 1)),\n    ctr: round((r.clicks / Math.max(r.impressions, 1)) * 100),\n    breach: r.spend > 50 && (r.spend / Math.max(matched.length, 1)) > 60,\n  } };\n});"
+      },
+      "id": "75b054d5-4be8-4268-9b5b-31d29310de38",
+      "name": "Match Spend to Revenue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Attribution",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json.date }}",
+            "Channel": "={{ $json.channel }}",
+            "Campaign": "={{ $json.campaign }}",
+            "Spend": "={{ $json.spend }}",
+            "Leads": "={{ $json.leads }}",
+            "CPL": "={{ $json.cpl }}",
+            "Deals": "={{ $json.won }}",
+            "CAC": "={{ $json.cac }}",
+            "Revenue": "={{ $json.revenue }}",
+            "ROAS": "={{ $json.roas }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "ffa18d32-1776-4f89-958e-dc13154aed9f",
+      "name": "Sheets - Attribution Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://api.airtable.com/v0/AIRTABLE_BASE_ID/Campaigns",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer AIRTABLE_PAT_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"performUpsert\": {\n    \"fieldsToMergeOn\": [\n      \"Campaign\",\n      \"Date\"\n    ]\n  },\n  \"records\": [\n    {\n      \"fields\": {\n        \"Campaign\": \"={{ $json.campaign }}\",\n        \"Date\": \"={{ $json.date }}\",\n        \"Channel\": \"={{ $json.channel }}\",\n        \"Spend\": \"={{ $json.spend }}\",\n        \"Leads\": \"={{ $json.leads }}\",\n        \"CPL\": \"={{ $json.cpl }}\",\n        \"Revenue\": \"={{ $json.revenue }}\",\n        \"ROAS\": \"={{ $json.roas }}\"\n      }\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "7730d511-d0bd-4ebd-a5c8-765f75993467",
+      "name": "Airtable - Upsert Campaign",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e87aec8d-f5a4-4802-be22-87366845bd34",
+              "leftValue": "={{ $json.breach }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "5bba4122-5210-45f5-90bc-8f103e07ce04",
+      "name": "CPL Breach?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#media-buying",
+          "mode": "name"
+        },
+        "text": "=:chart_with_downwards_trend: *CPL breach* — {{ $json.campaign }} ({{ $json.channel }})\nCPL £{{ $json.cpl }} against £60 target | Spend £{{ $json.spend }} | Leads {{ $json.leads }}\nROAS {{ $json.roas }}x | CAC £{{ $json.cac }}\nPause or rework today.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "8601b867-f1de-4851-829b-2869749c0a12",
+      "name": "Slack - CPL Breach Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        752
+      ],
+      "webhookId": "fc106aaa-5856-402a-992d-84cd9a4705cb"
+    },
+    {
+      "parameters": {},
+      "id": "ee2988b4-6085-4521-a67c-6f188dbff0c4",
+      "name": "Within Target",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "d3822aab-3e25-45ff-bd91-35745e528f8e",
+      "name": "Aggregate Digest",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1328,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#media-buying",
+          "mode": "name"
+        },
+        "text": "=:newspaper: *Attribution digest — {{ $now.minus({ days: 1 }).toFormat('d LLL') }}*\n```{{ $json.data.map(r => `${r.campaign} | £${r.spend} | ${r.leads} leads | CPL £${r.cpl} | ROAS ${r.roas}x`).join('\\n') }}```",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "3f75b110-5fe9-4e74-a966-783f13c24300",
+      "name": "Slack - Daily Digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1552,
+        800
+      ],
+      "webhookId": "489b5b9b-8249-4e7a-a941-cea5f3dbd19b"
+    },
+    {
+      "parameters": {
+        "content": "## 08 — Closed-Loop Ad Attribution\n\nMeta and Google spend joined to GHL closed revenue on the opportunity `source` field. The matching logic is one readable Code node — no twelve-function nested expression.\n\n**Matching depends on your UTM discipline.** If `source` on the opportunity doesn't equal the campaign name, nothing matches. Check that before you demo it.\n\n**Pinned:** all three sources.",
+        "height": 380,
+        "width": 560,
+        "color": 4
+      },
+      "id": "9bc0dd9b-ecd8-42a3-92b1-af3feae33a00",
+      "name": "Sticky Note a06a",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -64,
+        128
+      ]
+    }
+  ],
+  "pinData": {
+    "Meta Ads - Yesterday": [
+      {
+        "json": {
+          "data": [
+            {
+              "campaign_id": "23851",
+              "campaign_name": "Invisalign - Leicester - Broad",
+              "spend": "247.30",
+              "impressions": "16120",
+              "clicks": "410"
+            },
+            {
+              "campaign_id": "23852",
+              "campaign_name": "Whitening - Retargeting",
+              "spend": "106.10",
+              "impressions": "6620",
+              "clicks": "241"
+            }
+          ]
+        }
+      }
+    ],
+    "Google Ads - Yesterday": [
+      {
+        "json": {
+          "results": [
+            {
+              "campaign": {
+                "id": "1188",
+                "name": "Brand - Exact"
+              },
+              "metrics": {
+                "costMicros": "84000000",
+                "clicks": "96",
+                "impressions": "1420"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "GHL - Opportunities (60d)": [
+      {
+        "json": {
+          "opportunities": [
+            {
+              "id": "opp_1",
+              "status": "won",
+              "monetaryValue": 3400,
+              "source": "Invisalign - Leicester - Broad"
+            },
+            {
+              "id": "opp_2",
+              "status": "won",
+              "monetaryValue": 2100,
+              "source": "Invisalign - Leicester - Broad"
+            },
+            {
+              "id": "opp_3",
+              "status": "open",
+              "monetaryValue": 7500,
+              "source": "Invisalign - Leicester - Broad"
+            },
+            {
+              "id": "opp_4",
+              "status": "lost",
+              "monetaryValue": 1800,
+              "source": "Whitening - Retargeting"
+            },
+            {
+              "id": "opp_5",
+              "status": "won",
+              "monetaryValue": 990,
+              "source": "Brand - Exact"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Daily — 06:00": {
+      "main": [
+        [
+          {
+            "node": "Meta Ads - Yesterday",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Ads - Yesterday",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GHL - Opportunities (60d)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Ads - Yesterday": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Match Spend to Revenue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Spend to Revenue": {
+      "main": [
+        [
+          {
+            "node": "Sheets - Attribution Rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CPL Breach?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets - Attribution Rows": {
+      "main": [
+        [
+          {
+            "node": "Airtable - Upsert Campaign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CPL Breach?": {
+      "main": [
+        [
+          {
+            "node": "Slack - CPL Breach Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Within Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - CPL Breach Alert": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Within Target": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Digest": {
+      "main": [
+        [
+          {
+            "node": "Slack - Daily Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5ebde516-bb5b-49dc-b15a-ccecbb38ac05",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "2TdtxpLqGQs7wkWE",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:58.744Z",
+      "createdAt": "2026-09-02T14:24:58.744Z",
+      "id": "PAovZcvqnwoaJsvo",
+      "name": "Reporting"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

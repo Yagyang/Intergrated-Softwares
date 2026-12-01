@@ -1,0 +1,679 @@
+{
+  "name": "Request Emails — Schedule, Send, Track Replies, Follow Up",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "c0930425-1a39-4a55-aa78-8e80044f2a35",
+      "name": "Every day at 8am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        352,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "sheet_id",
+              "value": "GOOGLE_SHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "c2",
+              "name": "tab",
+              "value": "Requests",
+              "type": "string"
+            },
+            {
+              "id": "c3",
+              "name": "daily_cap",
+              "value": 40,
+              "type": "number"
+            },
+            {
+              "id": "c4",
+              "name": "followup_after_days",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "c5",
+              "name": "seconds_between_sends",
+              "value": 20,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0075f0ad-7416-43dd-831b-3dfd6b6740f4",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        576,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "q": "=in:anywhere newer_than:14d -from:me"
+        }
+      },
+      "id": "9d395b67-15bd-4912-99af-c3ca5f383458",
+      "name": "Gmail — recent messages",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        800,
+        336
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "58560872-4f7f-45ca-8616-e139fd234baf",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.tab }}",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "7f2ddc5e-5749-4956-aea1-fd40e0c7d0c2",
+      "name": "Read the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        800,
+        528
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// PASS 1 — did anyone reply?\n// Match inbound senders against the rows we have emailed. Matching is on the\n// email address, lowercased, because display names are unreliable.\n\nconst rows = $('Read the sheet').all().map(i => i.json);\nconst mail = $('Gmail — recent messages').all().map(i => i.json).filter(m => m && m.id);\n\nconst clean = s => String(s || '').trim().toLowerCase();\nconst addressOf = (s) => {\n  const m = String(s || '').match(/<([^>]+)>/);\n  return clean(m ? m[1] : s);\n};\n\n// every address that has written to us recently, with when\nconst repliedAt = new Map();\nfor (const m of mail) {\n  const from = addressOf(m.From || m.from || m.payload?.headers?.find(h => h.name === 'From')?.value);\n  if (!from) continue;\n  const when = m.internalDate ? new Date(Number(m.internalDate)) : new Date(m.date || Date.now());\n  const prev = repliedAt.get(from);\n  if (!prev || when > prev) repliedAt.set(from, when);\n}\n\nconst updates = [];\n\nfor (const r of rows) {\n  const email = clean(r.email);\n  if (!email) continue;\n  if (String(r.status || '').toLowerCase() === 'replied') continue;   // already recorded\n  if (!r.sent_at) continue;                                          // we never wrote to them\n\n  const hit = repliedAt.get(email);\n  if (!hit) continue;\n\n  // only count mail that arrived after we sent, not an older thread\n  if (hit <= new Date(r.sent_at)) continue;\n\n  updates.push({\n    request_id: r.request_id,\n    status: 'Replied',\n    replied_at: hit.toISOString(),\n    last_checked: new Date().toISOString()\n  });\n}\n\nconsole.log(`replies matched: ${updates.length}`);\nreturn updates.map(json => ({ json }));"
+      },
+      "id": "7ef4fd78-cdad-41a3-83bb-94da0116004c",
+      "name": "Match replies to rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "request_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "15d914aa-818f-4e54-9970-68a57037b193",
+      "name": "Mark as replied",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1248,
+        336
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// PASS 2 — who is due today?\n// Re-reads the sheet after the reply pass so a reply logged minutes ago is seen.\n\nconst rows = $('Read the sheet').all().map(i => i.json);\nconst cfg  = $('Settings').first().json;\nconst repliedNow = new Set($('Match replies to rows').all().map(i => i.json.request_id));\n\nconst clean = s => String(s || '').trim();\nconst EMAIL = /^[^@\\s]+@[^@\\s.]+\\.[^@\\s]{2,}$/;\nconst today = new Date(); today.setHours(0, 0, 0, 0);\nconst days = (a, b) => Math.floor((a - b) / 86400000);\n\nconst toSend = [];\nconst skipped = [];\n\nfor (const r of rows) {\n  const id = clean(r.request_id);\n  const email = clean(r.email).toLowerCase();\n  const status = clean(r.status).toLowerCase();\n\n  if (repliedNow.has(id) || status === 'replied' || status === 'closed') continue;\n\n  // bad addresses are recorded and stepped over, never thrown\n  if (!email || !EMAIL.test(email)) {\n    if (status !== 'invalid email') {\n      skipped.push({ request_id: id, status: 'Invalid email', note: email ? `not a valid address: ${email}` : 'no address on the row', last_checked: new Date().toISOString() });\n    }\n    continue;\n  }\n\n  const requestDate = new Date(r.request_date);\n  if (isNaN(requestDate)) {\n    skipped.push({ request_id: id, status: 'Invalid date', note: `could not read request_date: ${r.request_date}`, last_checked: new Date().toISOString() });\n    continue;\n  }\n  requestDate.setHours(0, 0, 0, 0);\n\n  // --- first send ---\n  if (!r.sent_at) {\n    if (requestDate <= today) {\n      toSend.push({ ...r, request_id: id, email, stage: 'initial' });\n    }\n    continue;   // not due yet, leave it alone\n  }\n\n  // --- one follow-up, and only one ---\n  if (!r.followup_sent_at) {\n    const since = days(today, new Date(r.sent_at));\n    if (since >= cfg.followup_after_days) {\n      toSend.push({ ...r, request_id: id, email, stage: 'followup', days_waiting: since });\n    }\n  }\n}\n\n// oldest requests go first, then cap the day\ntoSend.sort((a, b) => new Date(a.request_date) - new Date(b.request_date));\nconst batch = toSend.slice(0, cfg.daily_cap);\n\nconsole.log(JSON.stringify({ due: toSend.length, sending: batch.length, held_over: Math.max(0, toSend.length - batch.length), skipped: skipped.length }));\n\nreturn [\n  ...batch.map(json => ({ json })),\n  ...skipped.map(json => ({ json: { ...json, __skip: true } }))\n];"
+      },
+      "id": "7a4d980a-b236-48b5-97a5-7b62491f1783",
+      "name": "Work out who is due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "s1",
+              "leftValue": "={{ $json.__skip }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19fbf060-a2e4-4cf9-8fda-e18200fbbbb7",
+      "name": "Skipped or sendable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1248,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "request_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "4132ae97-746e-4708-ac7d-4f038005fa01",
+      "name": "Record the skipped rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1472,
+        512
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "f4a5a4df-2fd1-4e8b-9efb-4b6fd7b1e6dd",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1472,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the message. Two templates, chosen by stage.\nconst r = $json;\nconst first = String(r.name || '').trim().split(' ')[0] || 'there';\n\nconst subject = r.stage === 'followup'\n  ? `Following up: ${r.subject || 'your request'}`\n  : (r.subject || 'Your request');\n\nconst initial = `Hi ${first},\\n\\n${r.body || 'Getting in touch about the request below.'}\\n\\nReference: ${r.request_id}\\n\\nBest,\\nThe team`;\n\nconst followup = `Hi ${first},\\n\\nJust circling back on the note I sent on ${new Date(r.sent_at).toLocaleDateString('en-GB')}. No rush if you are still looking at it, a one line reply either way would help me close this off.\\n\\nReference: ${r.request_id}\\n\\nBest,\\nThe team`;\n\nreturn [{ json: { ...r, subject, message: r.stage === 'followup' ? followup : initial } }];"
+      },
+      "id": "ea4cb72e-e675-4f46-82d0-ca666f6967b9",
+      "name": "Compose the email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "204cc071-3558-4a58-a5be-b7ed9ffd719e",
+      "name": "Gmail — send",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "webhookId": "961b61bc-7935-4d13-a012-f7e9e0ee9156",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Written straight after the send, so a crash later in the run can never\n// cause the same person to be emailed twice tomorrow.\nconst r = $('One at a time').item.json;\nconst now = new Date().toISOString();\n\nconst base = { request_id: r.request_id, last_checked: now };\n\nreturn [{ json: r.stage === 'followup'\n  ? { ...base, status: 'Follow-up sent', followup_sent_at: now, message_id: $json.id || '' }\n  : { ...base, status: 'Sent', sent_at: now, message_id: $json.id || '' }\n}];"
+      },
+      "id": "e914b9fc-4a69-4509-a6fe-024508197d42",
+      "name": "Mark the row sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "request_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "c7f003ed-faa6-4a35-a671-dc8d9c9d75a5",
+      "name": "Update the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2368,
+        528
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// A send that failed is recorded with the reason and left for tomorrow.\n// sent_at stays empty, so the row is picked up again on the next run.\nconst r = $('One at a time').item.json;\nreturn [{ json: {\n  request_id: r.request_id,\n  status: 'Send failed',\n  note: String($json.error?.message || $json.message || 'unknown send error').slice(0, 300),\n  last_checked: new Date().toISOString()\n}}];"
+      },
+      "id": "7d5e7c71-c980-46ab-b262-57904d9ab1c1",
+      "name": "Record the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $('Settings').first().json.tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "request_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "bebebd79-1737-4148-b21d-a8a9f178dedd",
+      "name": "Log the failed send",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2368,
+        720
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "amount": "={{ $('Settings').first().json.seconds_between_sends }}"
+      },
+      "id": "a635e356-b4fd-4a99-b3b8-62de7607ffa1",
+      "name": "Gap between sends",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2592,
+        704
+      ],
+      "webhookId": "send-gap"
+    },
+    {
+      "parameters": {
+        "jsCode": "// End of run summary, for the daily digest.\nconst sent = $('Mark the row sent').all().length;\nconst failed = $('Record the failure').all().length;\nconst replies = $('Match replies to rows').all().length;\nconst skipped = $('Record the skipped rows').all().length;\n\nreturn [{ json: {\n  ran_at: new Date().toISOString(),\n  emails_sent: sent,\n  send_failures: failed,\n  replies_logged: replies,\n  rows_skipped: skipped\n}}];"
+      },
+      "id": "d8580d2a-0b23-4a97-b83c-4e34d82031ff",
+      "name": "Run summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "OWNER_EMAIL",
+        "subject": "=Requests run — {{ $json.emails_sent }} sent, {{ $json.replies_logged }} replies",
+        "emailType": "text",
+        "message": "=Sent: {{ $json.emails_sent }}\nReplies logged: {{ $json.replies_logged }}\nSkipped (bad address or date): {{ $json.rows_skipped }}\nFailed sends, retried tomorrow: {{ $json.send_failures }}\n\nRan {{ $json.ran_at }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e74b0558-7e65-4a81-9c84-5a86ebee47de",
+      "name": "Daily digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        432
+      ],
+      "webhookId": "dbfeda02-896d-44e0-b69b-4e27fdaea6ee",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": " Send emails automatically based on a Request Date in Google Sheets\n* Send emails in daily batches\n* Track which emails have already been sent so there are no duplicates\n* Check Gmail for responses and update the Google Sheet\n* Send one automatic follow-up after 10 days if there is no response\n* Skip missing or invalid email addresses without stopping the automation\n* Update the status of each request in the Google Sheet\n* Make sure the automation runs reliably without me having to manually click “Run”",
+        "height": 272,
+        "width": 672
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1472,
+        112
+      ],
+      "typeVersion": 1,
+      "id": "b74a37f3-1231-4578-be20-73ee3e6b9931",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every day at 8am": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Gmail — recent messages",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail — recent messages": {
+      "main": [
+        [
+          {
+            "node": "Match replies to rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match replies to rows": {
+      "main": [
+        [
+          {
+            "node": "Mark as replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the sheet": {
+      "main": [
+        [
+          {
+            "node": "Work out who is due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work out who is due": {
+      "main": [
+        [
+          {
+            "node": "Skipped or sendable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skipped or sendable?": {
+      "main": [
+        [
+          {
+            "node": "Record the skipped rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [
+          {
+            "node": "Run summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose the email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose the email": {
+      "main": [
+        [
+          {
+            "node": "Gmail — send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail — send": {
+      "main": [
+        [
+          {
+            "node": "Mark the row sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark the row sent": {
+      "main": [
+        [
+          {
+            "node": "Update the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update the sheet": {
+      "main": [
+        [
+          {
+            "node": "Gap between sends",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record the failure": {
+      "main": [
+        [
+          {
+            "node": "Log the failed send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the failed send": {
+      "main": [
+        [
+          {
+            "node": "Gap between sends",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gap between sends": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run summary": {
+      "main": [
+        [
+          {
+            "node": "Daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "e0248bba-c860-48f8-959f-77ef3be30374",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "jepuMpLlwxEIC0TX",
+  "tags": []
+}

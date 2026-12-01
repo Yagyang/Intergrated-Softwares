@@ -1,0 +1,776 @@
+{
+  "name": "2 — Morning PM report (SOP rules, then the write-up)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dripjobs-event",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0c65ff14-1f74-4646-abc0-6f3d71cf1b62",
+      "name": "Zapier — DripJobs event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        224,
+        512
+      ],
+      "webhookId": "dripjobs-event"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "4740f734-9f27-4bbd-91d4-0f928b635022",
+      "name": "Answer Zapier immediately",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every Zap sends a different shape. Normalise to one event record here so\n// nothing downstream has to know which Zap it came from.\n\nconst b = $json.body || $json;\nconst clean = s => String(s ?? '').trim();\nconst num = s => { const n = Number(String(s ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : null; };\n\n// Zapier has no dedupe. The same event can arrive twice on a replay, so we\n// build a deterministic id and let the database reject the second one.\nconst event_key = [\n  clean(b.event_type),\n  clean(b.job_id || b.deal_id),\n  clean(b.occurred_at || b.timestamp)\n].join('|');\n\nreturn [{ json: {\n  event_key,\n  event_type: clean(b.event_type).toLowerCase(),\n  job_id: clean(b.job_id || b.deal_id),\n  customer_name: clean(b.customer_name || b.contact_name),\n  address: clean(b.address),\n  stage: clean(b.stage || b.status),\n  amount: num(b.amount || b.total),\n  balance: num(b.balance_due),\n  assigned_to: clean(b.assigned_to || b.crew),\n  scheduled_for: clean(b.scheduled_date || b.start_date),\n  occurred_at: clean(b.occurred_at || b.timestamp) || new Date().toISOString(),\n  received_at: new Date().toISOString(),\n  raw: JSON.stringify(b).slice(0, 8000)\n}}];"
+      },
+      "id": "32958cb2-3ce3-4dc0-9ebe-8c6790664237",
+      "name": "Normalise the event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO dj_events (event_key, event_type, job_id, customer_name, address, stage, amount, balance, assigned_to, scheduled_for, occurred_at, received_at, raw)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)\nON CONFLICT (event_key) DO NOTHING\nRETURNING event_key;",
+        "options": {
+          "queryReplacement": "={{ $json.event_key }},{{ $json.event_type }},{{ $json.job_id }},{{ $json.customer_name }},{{ $json.address }},{{ $json.stage }},{{ $json.amount }},{{ $json.balance }},{{ $json.assigned_to }},{{ $json.scheduled_for }},{{ $json.occurred_at }},{{ $json.received_at }},{{ $json.raw }}"
+        }
+      },
+      "id": "70542509-44dc-4940-a496-158272798f2d",
+      "name": "Append to the event log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        928,
+        512
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Fold the event into current state. Only fields the event actually carried\n-- are updated; a payment event must not blank the crew assignment.\nINSERT INTO dj_jobs (job_id, customer_name, address, stage, amount, balance, assigned_to, scheduled_for, last_event_type, last_event_at, first_seen_at, updated_at)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now(), now())\nON CONFLICT (job_id) DO UPDATE SET\n  customer_name  = COALESCE(NULLIF(EXCLUDED.customer_name,''), dj_jobs.customer_name),\n  address        = COALESCE(NULLIF(EXCLUDED.address,''),       dj_jobs.address),\n  stage          = COALESCE(NULLIF(EXCLUDED.stage,''),         dj_jobs.stage),\n  amount         = COALESCE(EXCLUDED.amount,                   dj_jobs.amount),\n  balance        = COALESCE(EXCLUDED.balance,                  dj_jobs.balance),\n  assigned_to    = COALESCE(NULLIF(EXCLUDED.assigned_to,''),   dj_jobs.assigned_to),\n  scheduled_for  = COALESCE(NULLIF(EXCLUDED.scheduled_for,''), dj_jobs.scheduled_for),\n  last_event_type = EXCLUDED.last_event_type,\n  last_event_at   = GREATEST(dj_jobs.last_event_at, EXCLUDED.last_event_at),\n  updated_at      = now()\nWHERE EXCLUDED.last_event_at >= dj_jobs.last_event_at;",
+        "options": {
+          "queryReplacement": "={{ $('Normalise the event').item.json.job_id }},{{ $('Normalise the event').item.json.customer_name }},{{ $('Normalise the event').item.json.address }},{{ $('Normalise the event').item.json.stage }},{{ $('Normalise the event').item.json.amount }},{{ $('Normalise the event').item.json.balance }},{{ $('Normalise the event').item.json.assigned_to }},{{ $('Normalise the event').item.json.scheduled_for }},{{ $('Normalise the event').item.json.event_type }},{{ $('Normalise the event').item.json.occurred_at }}"
+        }
+      },
+      "id": "b3a6367a-9bce-489e-bbb2-7bfa7f00654d",
+      "name": "Fold into job state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1168,
+        512
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE dj_health SET last_event_at = now(), events_today = events_today + 1 WHERE id = 1;",
+        "options": {}
+      },
+      "id": "0804b884-1432-4449-989a-0182c8f580e7",
+      "name": "Touch the heartbeat",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1408,
+        512
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 5
+            }
+          ]
+        }
+      },
+      "id": "0ee78db4-1428-445f-bc49-6747fb47ff5f",
+      "name": "Mondays 5am — reconcile",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        176,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The weekly CSV drop is the only way to catch drift.\n// Someone exports from DripJobs into a watched folder; this reads the newest file.\nconst fs = require('fs');\nconst dir = '/Users/shared/dripjobs-exports';\n\nlet file = null;\ntry {\n  const files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.csv'));\n  file = files.map(f => ({ f, t: fs.statSync(`${dir}/${f}`).mtimeMs })).sort((a, b) => b.t - a.t)[0];\n} catch (e) {\n  return [{ json: { ok: false, reason: `export folder unreadable: ${e.message}` } }];\n}\n\nif (!file) return [{ json: { ok: false, reason: 'no CSV export found' } }];\n\nconst ageDays = (Date.now() - file.t) / 86400000;\nif (ageDays > 8) return [{ json: { ok: false, reason: `newest export is ${Math.round(ageDays)} days old`, file: file.f } }];\n\nconst text = fs.readFileSync(`${dir}/${file.f}`, 'utf8');\nconst [head, ...lines] = text.split(/\\r?\\n/).filter(Boolean);\nconst cols = head.split(',').map(h => h.trim().toLowerCase().replace(/\\s+/g, '_'));\n\nconst rows = lines.map(l => {\n  const cells = l.match(/(\".*?\"|[^,]*)(,|$)/g).map(c => c.replace(/[\",]+$/, '').replace(/^\"/, ''));\n  return Object.fromEntries(cols.map((c, i) => [c, (cells[i] || '').trim()]));\n});\n\nreturn rows.map(json => ({ json: { ...json, ok: true, source_file: file.f } }));"
+      },
+      "id": "f115f387-48d5-4f8d-9c6d-c3a79df28e97",
+      "name": "Read the weekly CSV export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT job_id, stage, balance, assigned_to, last_event_at FROM dj_jobs;",
+        "options": {}
+      },
+      "id": "2f7faf12-9c89-412d-af4a-174314f4897a",
+      "name": "Read our mirror",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        416,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compare the export against what we believe. Three kinds of drift:\n//   missing  - in DripJobs, never seen by us (a Zap was off or failed)\n//   stale    - we have it, but the stage disagrees\n//   orphan   - we have it, DripJobs does not (deleted or merged)\n\nconst csv = $('Read the weekly CSV export').all().map(i => i.json).filter(r => r.ok && r.job_id);\nconst mine = $('Read our mirror').all().map(i => i.json);\n\nif (!csv.length) {\n  const why = $('Read the weekly CSV export').first().json.reason || 'no rows in export';\n  return [{ json: { reconciled: false, reason: why, missing: [], stale: [], orphans: [] } }];\n}\n\nconst mineById = new Map(mine.map(r => [String(r.job_id), r]));\nconst csvById  = new Map(csv.map(r => [String(r.job_id), r]));\nconst norm = s => String(s || '').trim().toLowerCase();\n\nconst missing = [], stale = [];\nfor (const [id, row] of csvById) {\n  const ours = mineById.get(id);\n  if (!ours) { missing.push({ job_id: id, stage: row.stage, customer: row.customer_name || row.customer }); continue; }\n  if (norm(ours.stage) !== norm(row.stage)) stale.push({ job_id: id, ours: ours.stage, theirs: row.stage });\n}\nconst orphans = mine.filter(r => !csvById.has(String(r.job_id))).map(r => ({ job_id: r.job_id, stage: r.stage }));\n\nconst drift = missing.length + stale.length;\nconsole.log(JSON.stringify({ csv: csv.length, mirror: mine.length, missing: missing.length, stale: stale.length, orphans: orphans.length }));\n\nreturn [{ json: {\n  reconciled: true,\n  checked_at: new Date().toISOString(),\n  csv_rows: csv.length,\n  mirror_rows: mine.length,\n  missing, stale, orphans,\n  drift_pct: mine.length ? +(drift / mine.length * 100).toFixed(1) : 0\n}}];"
+      },
+      "id": "cc24c7eb-8c19-4a74-a510-494e32071e76",
+      "name": "Compare export to mirror",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE dj_health SET last_reconciled_at = now(), last_drift_pct = $1, events_today = 0 WHERE id = 1;",
+        "options": {
+          "queryReplacement": "={{ $json.drift_pct }}"
+        }
+      },
+      "id": "6fd33a17-295e-4958-9472-52ffa528c9f7",
+      "name": "Record the reconcile",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        976,
+        832
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Backfill anything the mirror never saw, marked so it is obvious later\n// that this job arrived by export rather than by event.\nconst d = $('Compare export to mirror').first().json;\nif (!d.reconciled || !d.missing.length) return [];\nreturn d.missing.map(m => ({ json: { ...m, via: 'csv_backfill' } }));"
+      },
+      "id": "3755cb0c-92ff-46ae-b48b-8d9d1c77df92",
+      "name": "Backfill what we missed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO dj_jobs (job_id, customer_name, stage, last_event_type, last_event_at, first_seen_at, updated_at, source)\nVALUES ($1,$2,$3,'csv_backfill', now(), now(), now(), 'csv')\nON CONFLICT (job_id) DO UPDATE SET stage = EXCLUDED.stage, updated_at = now();",
+        "options": {
+          "queryReplacement": "={{ $json.job_id }},{{ $json.customer }},{{ $json.stage }}"
+        }
+      },
+      "id": "d4e09444-d55f-4967-bb30-a99d4ddc5fdf",
+      "name": "Write the backfill",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1456,
+        832
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 6,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "d257dc49-1a7b-4b87-a3e5-6a66599bad82",
+      "name": "Every morning 6:30 PT",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -32,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "stall_days_estimate",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "a2",
+              "name": "stall_days_sold",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "a3",
+              "name": "stall_days_scheduled",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "a4",
+              "name": "escalate_balance_days",
+              "value": 14,
+              "type": "number"
+            },
+            {
+              "id": "a5",
+              "name": "high_value",
+              "value": 15000,
+              "type": "number"
+            },
+            {
+              "id": "a6",
+              "name": "crew_silent_days",
+              "value": 2,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "caa0180d-78c4-4af3-974f-1aa0f0f6d351",
+      "name": "SOP thresholds",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        176,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT job_id, customer_name, address, stage, amount, balance, assigned_to,\n       scheduled_for, last_event_type, last_event_at, first_seen_at, source,\n       EXTRACT(EPOCH FROM (now() - last_event_at))/86400 AS days_since_move\nFROM dj_jobs\nWHERE stage NOT IN ('completed','paid','lost','cancelled')\nORDER BY last_event_at ASC;",
+        "options": {}
+      },
+      "id": "d07770f4-7803-444c-a0e8-9fba81fc22e1",
+      "name": "Open jobs from the mirror",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        448,
+        1264
+      ],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT last_event_at, last_reconciled_at, last_drift_pct FROM dj_health WHERE id = 1;",
+        "options": {}
+      },
+      "id": "f7f6a402-50a6-4ea8-8703-33c929a78ebd",
+      "name": "Data health",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        448,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://pumble.com/api/v1/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "since",
+              "value": "={{ $now.minus({ days: 3 }).toISO() }}"
+            },
+            {
+              "name": "limit",
+              "value": "500"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PUMBLE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "eab92338-5e8e-4e7f-848c-539e4b74ffb9",
+      "name": "Pumble — last 3 days",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        1584
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Match crew chatter to jobs. Crews write \"Miller job\" or an address, not a job id,\n// so match on job id, then surname, then street number and street name.\n\nconst msgs = ($('Pumble — last 3 days').all().map(i => i.json).flatMap(r => r.messages || r.data || (r.text ? [r] : []))) || [];\nconst jobs = $('Open jobs from the mirror').all().map(i => i.json);\n\nconst low = s => String(s || '').toLowerCase();\nconst PROBLEM = ['problem','issue','delay','delayed','rain','rained','short','shortage','damage','damaged','leak','complaint','unhappy','stopped','waiting','no access','locked','wrong colour','wrong color','redo','rework'];\n\nconst tagged = jobs.map(j => {\n  const surname = low(j.customer_name).split(' ').slice(-1)[0];\n  const streetNo = (String(j.address || '').match(/^\\s*(\\d+)/) || [])[1];\n  const street = low(j.address).replace(/^\\s*\\d+\\s*/, '').split(',')[0];\n\n  const hits = msgs.filter(m => {\n    const t = low(m.text || m.content || '');\n    if (!t) return false;\n    if (j.job_id && t.includes(low(j.job_id))) return true;\n    if (surname && surname.length > 3 && t.includes(surname)) return true;\n    if (streetNo && street && street.length > 4 && t.includes(streetNo) && t.includes(street)) return true;\n    return false;\n  });\n\n  const problems = hits.filter(m => PROBLEM.some(w => low(m.text || m.content || '').includes(w)));\n  const last = hits.map(m => new Date(m.created_at || m.timestamp || 0)).sort((a, b) => b - a)[0] || null;\n\n  return {\n    ...j,\n    chat_mentions: hits.length,\n    chat_problem_flags: problems.length,\n    chat_last_at: last ? last.toISOString() : null,\n    chat_quotes: problems.slice(0, 2).map(m => String(m.text || m.content || '').slice(0, 180))\n  };\n});\n\nconsole.log(`jobs ${jobs.length}, messages ${msgs.length}, chat unavailable: ${msgs.length === 0}`);\nreturn tagged.map(json => ({ json }));"
+      },
+      "id": "ca0d0825-fec8-45b7-a94f-73927d1ba02b",
+      "name": "Match chat to jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// THE SOP RULES. Deterministic. Same data in, same findings out, every time.\n// Each finding carries the rule that produced it so the PM can argue with it.\n\nconst t = $('SOP thresholds').first().json;\nconst jobs = $input.all().map(i => i.json);\nconst health = $('Data health').first().json || {};\n\nconst days = v => Number(v || 0);\nconst low = s => String(s || '').toLowerCase();\n\nconst moved = [], stalled = [], today = [], escalate = [];\n\nconst todayStr = new Date().toISOString().slice(0, 10);\n\nfor (const j of jobs) {\n  const since = days(j.days_since_move);\n  const stage = low(j.stage);\n  const reasons = [];\n\n  // --- moved in the last day ---\n  if (since <= 1) moved.push({ ...j, note: `${j.last_event_type} ${since < 1 ? 'today' : 'yesterday'}` });\n\n  // --- needs attention today ---\n  if (String(j.scheduled_for || '').slice(0, 10) === todayStr) {\n    today.push({ ...j, note: j.assigned_to ? `scheduled today, ${j.assigned_to}` : 'scheduled today, NO CREW ASSIGNED' });\n  }\n\n  // --- stalled, thresholds vary by stage ---\n  let limit = null;\n  if (stage.includes('estimate') || stage.includes('quote')) limit = t.stall_days_estimate;\n  else if (stage.includes('sold') || stage.includes('won')) limit = t.stall_days_sold;\n  else if (stage.includes('schedul')) limit = t.stall_days_scheduled;\n\n  if (limit !== null && since > limit) {\n    reasons.push(`no movement in ${Math.floor(since)} days, SOP allows ${limit} at ${j.stage}`);\n  }\n\n  // --- crew flagged a problem in chat ---\n  if (j.chat_problem_flags > 0) {\n    reasons.push(`crew flagged something in chat${j.chat_quotes[0] ? `: \"${j.chat_quotes[0]}\"` : ''}`);\n  }\n\n  // --- silence on an active job ---\n  if (stage.includes('progress') && !j.chat_last_at) {\n    reasons.push(`in progress with no crew update in the last ${t.crew_silent_days} days`);\n  }\n\n  // --- money owed too long ---\n  if (Number(j.balance) > 0 && since > t.escalate_balance_days) {\n    reasons.push(`balance of $${Number(j.balance).toLocaleString()} outstanding, no movement in ${Math.floor(since)} days`);\n  }\n\n  // --- backfilled rows are less trustworthy ---\n  if (j.source === 'csv') reasons.push('this job came from the CSV reconcile, not a live event');\n\n  if (!reasons.length) continue;\n\n  const highValue = Number(j.amount) >= t.high_value;\n  const isEscalation = highValue || (Number(j.balance) > 0 && since > t.escalate_balance_days) || j.chat_problem_flags > 1;\n\n  const finding = { ...j, reasons, why: reasons.join(' · ') };\n  if (isEscalation) escalate.push(finding); else stalled.push(finding);\n}\n\nconst byAge = (a, b) => days(b.days_since_move) - days(a.days_since_move);\nstalled.sort(byAge); escalate.sort(byAge);\n\n// --- can we trust today's numbers? ---\nconst hoursSinceEvent = health.last_event_at ? (Date.now() - new Date(health.last_event_at)) / 3600000 : 9999;\nconst daysSinceRecon  = health.last_reconciled_at ? (Date.now() - new Date(health.last_reconciled_at)) / 86400000 : 9999;\nconst warnings = [];\nif (hoursSinceEvent > 24) warnings.push(`No DripJobs event in ${Math.floor(hoursSinceEvent)} hours. Either a very quiet day or a Zap has stopped.`);\nif (daysSinceRecon > 8) warnings.push(`Last CSV reconcile was ${Math.floor(daysSinceRecon)} days ago. Numbers may have drifted.`);\nif ($('Pumble — last 3 days').all().length === 0) warnings.push('Pumble could not be read this morning, so crew updates are missing from this report.');\n\nreturn [{ json: {\n  date: new Date().toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' }),\n  counts: { open: jobs.length, moved: moved.length, today: today.length, stalled: stalled.length, escalate: escalate.length },\n  moved: moved.slice(0, 15),\n  today,\n  stalled: stalled.slice(0, 20),\n  escalate,\n  warnings,\n  drift_pct: health.last_drift_pct ?? null,\n  reconciled_at: health.last_reconciled_at ?? null\n}}];"
+      },
+      "id": "dc57857b-5afc-48fe-94af-e43ba052b2b7",
+      "name": "Apply the SOPs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1008,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You write one short morning briefing for a project manager at a painting company.\n\nYou are given findings that have already been decided. Do not re-judge them, do not add jobs, do not drop jobs, do not invent numbers. Every job and every reason you write must appear in the input.\n\nStructure:\n- One opening line on the shape of the day.\n- Escalate now: each job on its own line, customer, value, and the reason in plain words.\n- Needs attention today: scheduled work, flag anything with no crew assigned.\n- Stalled: grouped sensibly, oldest first.\n- If there are data warnings, state them at the end under a plain heading.\n\nPlain sentences. No preamble, no sign-off, no encouragement. If a section is empty, say so in four words and move on.",
+              "role": "system"
+            },
+            {
+              "content": "={{ JSON.stringify($json) }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "165ce477-95da-46fa-8202-95bea445c156",
+      "name": "Write it up",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1280,
+        1424
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// If the model is unavailable the report still goes out, just plainer.\n// A missing briefing is worse than an ugly one.\nconst d = $('Apply the SOPs').first().json;\nconst line = j => `  ${j.customer_name || j.job_id} — ${j.stage}${j.amount ? ` — $${Number(j.amount).toLocaleString()}` : ''}\\n     ${j.why}`;\n\nconst parts = [`${d.date}`, ``, `${d.counts.open} open jobs. ${d.counts.moved} moved yesterday.`, ``];\nparts.push(`ESCALATE (${d.escalate.length})`, d.escalate.length ? d.escalate.map(line).join('\\n') : '  Nothing today.', '');\nparts.push(`TODAY (${d.today.length})`, d.today.length ? d.today.map(j => `  ${j.customer_name} — ${j.note}`).join('\\n') : '  Nothing scheduled.', '');\nparts.push(`STALLED (${d.stalled.length})`, d.stalled.length ? d.stalled.map(line).join('\\n') : '  Nothing stalled.', '');\nif (d.warnings.length) parts.push('DATA WARNINGS', d.warnings.map(w => `  ${w}`).join('\\n'));\n\nreturn [{ json: { report: parts.join('\\n'), fallback: true } }];"
+      },
+      "id": "c14ecc95-9d4c-4c8b-a2a0-8372a9840d5c",
+      "name": "Plain fallback report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $('Apply the SOPs').first().json;\nconst ai = $json.message?.content;\nconst body = ai || $json.report || 'Report unavailable.';\n\nreturn [{ json: {\n  subject: `Morning report — ${d.counts.escalate} to escalate, ${d.counts.today} scheduled today`,\n  body,\n  used_fallback: !ai\n}}];"
+      },
+      "id": "a1e530f4-7a2a-4507-921f-8a50e4960084",
+      "name": "Assemble",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://pumble.com/api/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PUMBLE_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"channel\": \"PM_CHANNEL_ID\",\n  \"text\": {{ JSON.stringify($json.body) }}\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "9146252c-bf9d-4266-af97-445aa0aa99d2",
+      "name": "Post to Pumble",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        1344
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "PM_EMAIL",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "104db9d8-7284-4175-a0b1-06ceeda7afb6",
+      "name": "Email the PM",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1824,
+        1504
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "20aaab41-c68e-4c50-a770-4b760fb3cc7b",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO dj_reports (ran_at, escalations, stalled, scheduled_today, used_fallback, body)\nVALUES (now(), $1, $2, $3, $4, $5);",
+        "options": {
+          "queryReplacement": "={{ $('Apply the SOPs').first().json.counts.escalate }},{{ $('Apply the SOPs').first().json.counts.stalled }},{{ $('Apply the SOPs').first().json.counts.today }},{{ $json.used_fallback }},{{ $json.body }}"
+        }
+      },
+      "id": "fc0199d7-31be-4020-b0cb-7aeafda1af4b",
+      "name": "Archive the report",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2080,
+        1424
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Zapier — DripJobs event": {
+      "main": [
+        [
+          {
+            "node": "Answer Zapier immediately",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Zapier immediately": {
+      "main": [
+        [
+          {
+            "node": "Normalise the event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise the event": {
+      "main": [
+        [
+          {
+            "node": "Append to the event log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to the event log": {
+      "main": [
+        [
+          {
+            "node": "Fold into job state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fold into job state": {
+      "main": [
+        [
+          {
+            "node": "Touch the heartbeat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mondays 5am — reconcile": {
+      "main": [
+        [
+          {
+            "node": "Read the weekly CSV export",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read our mirror",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the weekly CSV export": {
+      "main": [
+        [
+          {
+            "node": "Compare export to mirror",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare export to mirror": {
+      "main": [
+        [
+          {
+            "node": "Record the reconcile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record the reconcile": {
+      "main": [
+        [
+          {
+            "node": "Backfill what we missed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Backfill what we missed": {
+      "main": [
+        [
+          {
+            "node": "Write the backfill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every morning 6:30 PT": {
+      "main": [
+        [
+          {
+            "node": "SOP thresholds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SOP thresholds": {
+      "main": [
+        [
+          {
+            "node": "Open jobs from the mirror",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Data health",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Pumble — last 3 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open jobs from the mirror": {
+      "main": [
+        [
+          {
+            "node": "Match chat to jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match chat to jobs": {
+      "main": [
+        [
+          {
+            "node": "Apply the SOPs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply the SOPs": {
+      "main": [
+        [
+          {
+            "node": "Write it up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write it up": {
+      "main": [
+        [
+          {
+            "node": "Assemble",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Plain fallback report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plain fallback report": {
+      "main": [
+        [
+          {
+            "node": "Assemble",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble": {
+      "main": [
+        [
+          {
+            "node": "Post to Pumble",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email the PM",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Archive the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "da874775-16ef-4b01-8573-757e8c724eb5",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "SH7BTR45FU1uduga",
+  "tags": []
+}

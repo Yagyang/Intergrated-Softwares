@@ -1,0 +1,545 @@
+{
+  "name": "H&S Platform Migration - Extract, Transform, Load",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "f6d9047d-de1d-4d00-8963-ea972767ac00",
+      "name": "Run Migration",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        6240,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Everything tunable lives here, not scattered through the workflow.\n// Change the concurrency or the page size once and the whole run follows.\n\nreturn [{ json: {\n  run_id: 'mig_' + new Date().toISOString().slice(0,19).replace(/[-:T]/g,''),\n\n  source: {\n    name: 'SafetyCulture (source)',\n    base: 'https://api.REPLACE-source.com/v1',\n    page_size: 100,              // what the source allows per page\n    rate_limit_per_min: 60,      // published limit\n    endpoints: ['risk_assessments','method_statements','training_records','incidents']\n  },\n\n  target: {\n    name: 'Evotix (target)',\n    base: 'https://api.REPLACE-target.com/v2',\n    batch_size: 25,              // records per bulk POST\n    rate_limit_per_min: 120,\n    max_payload_kb: 512\n  },\n\n  // 60 req/min = 1 req/sec. Leave headroom, never sit on the ceiling.\n  pacing_ms: Math.ceil(60000 / 50),\n\n  retry: { max_attempts: 4, base_delay_ms: 1000, max_delay_ms: 30000 },\n\n  // Resume a failed run instead of starting over. On a 40k record\n  // migration a crash at record 38,000 must not mean doing it again.\n  checkpoint_every: 500,\n  dry_run: true\n}}];\n"
+      },
+      "id": "db824d11-0e33-4ba8-8c2f-1b444897349f",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6464,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "source.endpoints",
+        "options": {
+          "destinationFieldName": "endpoint"
+        }
+      },
+      "id": "57b0e3d1-c3ed-4dbb-aeef-477b7736b6a0",
+      "name": "Each Endpoint",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        6672,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "f0974af5-b5d3-48c7-8012-2a04830b6eeb",
+      "name": "Loop Pages",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        6880,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Cursor pagination with a hard stop.\n//\n// Two things kill migration scripts: assuming the API returns a total\n// count (many do not), and looping forever when a cursor stops advancing.\n// Both are handled here.\n// ---------------------------------------------------------------\n\nconst cfg = $('Config').first().json;\nconst state = $getWorkflowStaticData('global');\nstate.extract = state.extract || {};\n\nconst endpoint = $json.endpoint || cfg.source.endpoints[0];\nconst s = state.extract[endpoint] = state.extract[endpoint] || {\n  cursor: null, pages: 0, records: 0, done: false, seen_cursors: []\n};\n\nif (s.done) {\n  return [{ json: { endpoint, done: true, records: s.records, pages: s.pages } }];\n}\n\n// --- mock source page. production: HTTP GET with ?cursor= & ?limit=\nconst TOTAL = { risk_assessments: 340, method_statements: 180, training_records: 920, incidents: 145 }[endpoint] || 100;\nconst offset = s.pages * cfg.source.page_size;\nconst remaining = Math.max(0, TOTAL - offset);\nconst count = Math.min(cfg.source.page_size, remaining);\n\nconst rows = Array.from({ length: count }, (_, i) => {\n  const n = offset + i + 1;\n  return {\n    id: `${endpoint.slice(0,2).toUpperCase()}-${String(n).padStart(5,'0')}`,\n    title: `${endpoint.replace(/_/g,' ')} ${n}`,\n    site: ['Bristol Depot','Leeds Yard','Glasgow Works','Cardiff Site'][n % 4],\n    owner_email: n % 37 === 0 ? '' : `owner${n % 12}@client.co.uk`,\n    status: ['approved','draft','under_review','expired'][n % 4],\n    // deliberately messy: three date formats, some blank\n    review_date: n % 5 === 0 ? '' : [`2026-0${(n%9)+1}-1${n%9}`, `1${n%9}/0${(n%9)+1}/2026`, `0${(n%9)+1}-1${n%9}-2026`][n % 3],\n    severity: n % 11 === 0 ? null : (n % 5) + 1,\n    attachments: n % 7 === 0 ? [{ name: `doc-${n}.pdf`, size_kb: 200 + (n % 800) }] : [],\n    updated_at: `2026-0${(n%9)+1}-1${n%9}T09:00:00Z`\n  };\n});\n\nconst nextCursor = (offset + count) < TOTAL ? `c_${offset + count}` : null;\n\n// loop guard: a cursor we have already followed means the API is stuck\nif (nextCursor && s.seen_cursors.includes(nextCursor)) {\n  s.done = true;\n  return [{ json: { endpoint, done: true, aborted: 'cursor did not advance', records: s.records } }];\n}\n\ns.cursor = nextCursor;\nif (nextCursor) s.seen_cursors.push(nextCursor);\ns.pages += 1;\ns.records += rows.length;\ns.done = !nextCursor;\n\nreturn rows.map(r => ({ json: {\n  __endpoint: endpoint, __page: s.pages, __has_more: !s.done, __run_id: cfg.run_id, ...r\n}}));\n"
+      },
+      "id": "f7a7f8fa-777b-4352-b600-7073a35b75e1",
+      "name": "Extract Page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7296,
+        4128
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 1
+      },
+      "id": "fdf54068-ade6-47dd-8b4c-40fa6f080fa4",
+      "name": "Pace Source Calls",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        7504,
+        4128
+      ],
+      "webhookId": "4c31bf9b-cc25-41b4-b63d-bec0641fa916"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Normalise before mapping. The source has three date formats and a\n// legacy severity scale. Doing this in the mapper means the same fix\n// repeated in four places.\n// ---------------------------------------------------------------\n\nconst out = [];\n\nfunction parseDate(v) {\n  const s = String(v || '').trim();\n  if (!s) return null;\n  let m;\n  if ((m = s.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/)))       return `${m[1]}-${m[2]}-${m[3]}`;\n  if ((m = s.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/)))     return `${m[3]}-${m[2]}-${m[1]}`;   // dd/mm/yyyy\n  if ((m = s.match(/^(\\d{2})-(\\d{2})-(\\d{4})$/)))       return `${m[3]}-${m[2]}-${m[1]}`;\n  const d = new Date(s);\n  return isNaN(d) ? null : d.toISOString().slice(0, 10);\n}\n\nconst STATUS = { approved: 'ACTIVE', draft: 'DRAFT', under_review: 'IN_REVIEW', expired: 'ARCHIVED' };\n\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (r.done) { out.push({ json: r }); continue; }\n\n  const review = parseDate(r.review_date);\n\n  out.push({ json: {\n    __endpoint: r.__endpoint, __run_id: r.__run_id, __has_more: r.__has_more,\n    source_id: r.id,\n    title: String(r.title || '').trim(),\n    site: String(r.site || '').trim(),\n    owner_email: String(r.owner_email || '').trim().toLowerCase(),\n    status: STATUS[r.status] || 'UNKNOWN',\n    review_date: review,\n    severity: r.severity == null ? null : Math.min(5, Math.max(1, Number(r.severity))),\n    attachments: r.attachments || [],\n    attachment_kb: (r.attachments || []).reduce((a, b) => a + (b.size_kb || 0), 0),\n    source_updated_at: r.updated_at,\n    _flags: [\n      !r.owner_email ? 'missing_owner' : null,\n      !review && r.review_date ? 'unparseable_date' : null,\n      !r.review_date ? 'no_review_date' : null,\n      r.severity == null ? 'missing_severity' : null,\n      !STATUS[r.status] ? 'unmapped_status' : null\n    ].filter(Boolean)\n  }});\n}\n\nreturn out;\n"
+      },
+      "id": "45f2f69f-8bbb-427e-8576-8a16635df360",
+      "name": "Normalise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7712,
+        4128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Split clean from broken BEFORE loading.\n//\n// A migration that pushes 40k records and reports \"2,113 failed\" with no\n// detail is worthless. Every rejected record carries its reason and its\n// source id so it can be fixed and re-run on its own.\n//\n// This node only tags. The Switch after it does the routing, because a\n// Code node has a single output.\n// ---------------------------------------------------------------\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (r.done) continue;\n\n  const errors = [];\n  if (!r.source_id)  errors.push('no source id');\n  if (!r.title)      errors.push('no title');\n  if (r.status === 'UNKNOWN') errors.push('status has no mapping in the target');\n\n  // reason must be a stable bucket, not a unique string. putting the exact\n  // kb in here makes the grouped report 70 buckets of one instead of one of 70.\n  if (r.attachment_kb > 512) errors.push('attachments exceed 512kb payload cap');\n\n  // owner is required by the target but missing on some source rows.\n  // park them rather than inventing a value.\n  if (!r.owner_email) errors.push('owner email required by target, absent in source');\n\n  out.push({ json: {\n    ...r,\n    __valid: errors.length === 0,\n    __route: errors.length === 0 ? 'load' : 'quarantine',\n    __errors: errors,\n    __detail: r.attachment_kb > 512 ? `${r.attachment_kb}kb` : null\n  }});\n}\n\nreturn out;\n"
+      },
+      "id": "daceb2f3-54e3-4f21-9a4a-4cbeb7d9f336",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7920,
+        4128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Batch and pace.\n//\n// Sending 920 records one call at a time is 920 requests and an hour of\n// wall time. Batches of 25 makes it 37. Pacing keeps us under the limit\n// without ever hitting a 429.\n//\n// Batches are also split by payload size, not only by count, because 25\n// records with attachments can blow the body cap that 25 without them\n// never would.\n// ---------------------------------------------------------------\n\nconst cfg = $('Config').first().json;\nconst rows = $input.all().map(i => i.json);\n\nconst maxCount = cfg.target.batch_size;\nconst maxKb = cfg.target.max_payload_kb;\n\nconst batches = [];\nlet cur = [], curKb = 0;\n\nfor (const r of rows) {\n  const kb = 2 + (r.attachment_kb || 0);          // ~2kb of JSON per record\n  if (cur.length && (cur.length >= maxCount || curKb + kb > maxKb)) {\n    batches.push({ rows: cur, kb: curKb });\n    cur = []; curKb = 0;\n  }\n  cur.push(r); curKb += kb;\n}\nif (cur.length) batches.push({ rows: cur, kb: curKb });\n\nconst perMin = cfg.target.rate_limit_per_min;\nconst pacing = Math.ceil(60000 / (perMin * 0.8));   // 80% of the limit\n\nreturn batches.map((b, i) => ({ json: {\n  __run_id: cfg.run_id,\n  batch_index: i + 1,\n  batch_total: batches.length,\n  batch_size: b.rows.length,\n  payload_kb: b.kb,\n  wait_before_ms: i === 0 ? 0 : pacing,\n  est_total_seconds: Math.round((batches.length * pacing) / 1000),\n  endpoint: `${cfg.target.base}/records/bulk`,\n  idempotency_key: `${cfg.run_id}-${b.rows[0].source_id}-${b.rows.length}`,\n  records: b.rows\n}}));\n"
+      },
+      "id": "3ca6f032-3eee-4900-8616-ae9a97bc8e60",
+      "name": "Build Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8352,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 1
+      },
+      "id": "1b7b7d66-228f-4d23-aa3d-973b6e9d5987",
+      "name": "Pace Target Calls",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        8560,
+        4032
+      ],
+      "webhookId": "3d26fa36-b7a0-44d9-93cd-e9b603a0d622"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// The load call, with the three things that decide whether a migration\n// survives contact with a real API.\n//\n// 1. Idempotency key per batch. A retry after a timeout must not create\n//    duplicates. The server dedupes on the key.\n// 2. Exponential backoff with jitter on 429 and 5xx. Fixed-interval\n//    retries from parallel workers re-collide at the same moment.\n// 3. Checkpoint after every batch. A crash at batch 300 of 400 resumes\n//    at 301, it does not start again.\n// ---------------------------------------------------------------\n\nconst cfg = $('Config').first().json;\nconst state = $getWorkflowStaticData('global');\nstate.load = state.load || { done_batches: [], loaded: 0, failed: 0, retries: 0 };\n\nconst b = $json;\n\n// resume: skip anything this run already completed\nif (state.load.done_batches.includes(b.idempotency_key)) {\n  return [{ json: { ...b, records: undefined, outcome: 'skipped', reason: 'already loaded in this run' } }];\n}\n\n// --- mock target response. production: HTTP POST with retryOnFail on the node.\n// batch 4 fails twice with 429 to show the backoff working.\nlet attempt = 0, ok = false, status = 0, waited = [];\n\nwhile (attempt < cfg.retry.max_attempts && !ok) {\n  attempt++;\n  status = (b.batch_index === 4 && attempt < 3) ? 429 : 201;\n\n  if (status === 201) { ok = true; break; }\n\n  const delay = Math.min(cfg.retry.max_delay_ms, cfg.retry.base_delay_ms * Math.pow(2, attempt - 1));\n  const jitter = Math.round(delay * (0.5 + Math.random() * 0.5));   // full jitter\n  waited.push(jitter);\n  state.load.retries++;\n}\n\nif (ok) {\n  state.load.done_batches.push(b.idempotency_key);\n  state.load.loaded += b.batch_size;\n} else {\n  state.load.failed += b.batch_size;\n}\n\nreturn [{ json: {\n  __run_id: b.__run_id,\n  batch_index: b.batch_index,\n  batch_total: b.batch_total,\n  batch_size: b.batch_size,\n  payload_kb: b.payload_kb,\n  outcome: ok ? 'loaded' : 'failed',\n  attempts: attempt,\n  backoff_ms: waited,\n  idempotency_key: b.idempotency_key,\n  target_ids: ok ? b.records.map(r => 'tgt_' + r.source_id) : [],\n  checkpoint: { loaded: state.load.loaded, failed: state.load.failed, retries: state.load.retries }\n}}];\n"
+      },
+      "id": "89cdfd40-c37c-48fa-af70-d36fbf2a3fb2",
+      "name": "Load Batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8976,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Reconciliation. The part that turns a script into a migration.\n//\n// Counts on their own are not proof. Source count must equal\n// loaded + quarantined + skipped, and if it does not, the run is not\n// signed off. Nobody should be asked to trust \"it looked fine\".\n// ---------------------------------------------------------------\n\nconst cfg = $('Config').first().json;\nconst state = $getWorkflowStaticData('global');\n\nconst results = $input.all().map(i => i.json);\nconst loaded  = results.filter(r => r.outcome === 'loaded');\nconst failed  = results.filter(r => r.outcome === 'failed');\nconst skipped = results.filter(r => r.outcome === 'skipped');\n\nconst extracted = Object.entries(state.extract || {})\n  .reduce((a, [k, v]) => { a[k] = v.records; a._total = (a._total || 0) + v.records; return a; }, {});\n\nconst quarantined = state.quarantine_count || 0;\nconst loadedCount = loaded.reduce((a, b) => a + b.batch_size, 0);\nconst failedCount = failed.reduce((a, b) => a + b.batch_size, 0);\n\nconst accountedFor = loadedCount + failedCount + quarantined;\nconst balanced = accountedFor === extracted._total;\n\nconst retried = results.filter(r => r.attempts > 1);\n\nreturn [{ json: {\n  run_id: cfg.run_id,\n  dry_run: cfg.dry_run,\n\n  extracted_by_endpoint: extracted,\n  extracted_total: extracted._total,\n\n  loaded: loadedCount,\n  quarantined,\n  failed: failedCount,\n  accounted_for: accountedFor,\n  balanced,\n  discrepancy: extracted._total - accountedFor,\n\n  batches: { total: results.length, ok: loaded.length, failed: failed.length, skipped: skipped.length },\n  rate_limiting: {\n    batches_retried: retried.length,\n    total_retries: state.load ? state.load.retries : 0,\n    backoff_applied_ms: retried.flatMap(r => r.backoff_ms || [])\n  },\n\n  sign_off: balanced\n    ? 'Every source record is accounted for. Safe to cut over.'\n    : `DO NOT CUT OVER. ${extracted._total - accountedFor} records unaccounted for.`,\n\n  next_step: failedCount || quarantined\n    ? 'Fix the quarantine file and re-run. Idempotency keys mean loaded records will not duplicate.'\n    : 'Spot-check 20 records in the target, then cut over.'\n}}];\n"
+      },
+      "id": "a4dbbd6d-ec9e-4ffc-94c9-620b20a77680",
+      "name": "Reconcile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9184,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Every rejected record, with its reason and source id, so it can be\n// fixed and re-run on its own. Written to a sheet the client can edit.\n\nconst rows = $input.all().map(i => i.json);\nconst state = $getWorkflowStaticData('global');\nstate.quarantine_count = rows.length;\n\nconst byReason = {};\nfor (const r of rows) for (const e of r.__errors || []) byReason[e] = (byReason[e] || 0) + 1;\n\nreturn [{ json: {\n  quarantined: rows.length,\n  by_reason: byReason,\n  sample: rows.slice(0, 5).map(r => ({ source_id: r.source_id, title: r.title, errors: r.__errors })),\n  file: 'quarantine_' + (rows[0] ? rows[0].__run_id : 'run') + '.csv'\n}}];\n"
+      },
+      "id": "b566699b-a190-4429-91f5-dea21cc1bf7c",
+      "name": "Quarantine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8352,
+        4352
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.source.base }}/{{ $json.endpoint }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "={{ $('Config').first().json.source.page_size }}"
+            },
+            {
+              "name": "cursor",
+              "value": "={{ $json.cursor || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "4d0db66b-7bd2-44bb-a87e-970548a64f6c",
+      "name": "SOURCE: GET page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7088,
+        4128
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 2000,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.endpoint }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ records: $json.records }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a2f2e648-5da0-4112-96d6-152ae1d27033",
+      "name": "TARGET: POST bulk",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8768,
+        4032
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Ect4eCGVI3syISCA",
+          "name": "Header Auth account"
+        }
+      },
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Quarantine"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "1214eeae-8374-41cc-be17-8d01aae52b4b",
+      "name": "Quarantine to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        8560,
+        4352
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "route-valid-c1",
+              "leftValue": "={{ $json.__route }}",
+              "rightValue": "load",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "1b0d0408-29dc-4f7c-8cf0-fbdca370ee5b",
+      "name": "Loadable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8144,
+        4128
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Migration": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Each Endpoint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Each Endpoint": {
+      "main": [
+        [
+          {
+            "node": "Loop Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Pages": {
+      "main": [
+        [
+          {
+            "node": "Build Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SOURCE: GET page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SOURCE: GET page": {
+      "main": [
+        [
+          {
+            "node": "Extract Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Page": {
+      "main": [
+        [
+          {
+            "node": "Pace Source Calls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace Source Calls": {
+      "main": [
+        [
+          {
+            "node": "Normalise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Loadable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quarantine": {
+      "main": [
+        [
+          {
+            "node": "Quarantine to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Batches": {
+      "main": [
+        [
+          {
+            "node": "Pace Target Calls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace Target Calls": {
+      "main": [
+        [
+          {
+            "node": "TARGET: POST bulk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TARGET: POST bulk": {
+      "main": [
+        [
+          {
+            "node": "Load Batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Batch": {
+      "main": [
+        [
+          {
+            "node": "Reconcile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loadable?": {
+      "main": [
+        [
+          {
+            "node": "Loop Pages",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quarantine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "3c075c52-7a0b-439b-8df3-2b449f82a8dd",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "9TQa95lxHsGC7teG",
+  "tags": [
+    {
+      "updatedAt": "2026-09-07T23:11:10.700Z",
+      "createdAt": "2026-09-07T23:11:10.700Z",
+      "id": "3LfuAOj40Y9hMXwj",
+      "name": "migration"
+    },
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-07T23:11:10.712Z",
+      "createdAt": "2026-09-07T23:11:10.712Z",
+      "id": "FidPzpUgzeWmgTLq",
+      "name": "etl"
+    }
+  ]
+}

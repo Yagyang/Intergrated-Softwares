@@ -1,0 +1,5396 @@
+{
+  "name": "Solar Initial Outreach",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "2fd42d37-2117-4a36-997f-733317181de9",
+        "options": {}
+      },
+      "id": "3901c94a-71ac-4313-995e-b86b3fd55b55",
+      "name": "Inbound SMS Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1472,
+        576
+      ],
+      "webhookId": "e5d40641-21d6-4711-ac1b-0792ecc1837d"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Get the inbound number from Vonage — check all possible locations\nlet raw = $input.item.json.msisdn \n  || $input.item.json.from \n  || $input.item.json.body?.msisdn \n  || $input.item.json.body?.from \n  || $input.item.json.body?.from_number\n  || '';\n\n// Also grab the inbound message text\nlet inboundMessage = $input.item.json.text \n  || $input.item.json.body?.text \n  || $input.item.json.body?.message\n  || '';\n\n// Clean everything\nlet clean = raw.replace(/[\\s\\-\\(\\)\\+]/g, '');\n\n// Strip to core digits (7xxxxxxxxx)\nif (clean.startsWith('0044')) {\n  clean = clean.substring(4);\n} else if (clean.startsWith('44')) {\n  clean = clean.substring(2);\n} else if (clean.startsWith('0')) {\n  clean = clean.substring(1);\n}\n\n// Output all formats with full number\nreturn {\n  json: {\n    ...$input.item.json,\n    core: clean,\n    local: '0' + clean,\n    intl: '44' + clean,\n    plus: '+44' + clean,\n    double: '0044' + clean,\n    spaced: '+44 ' + clean.substring(0, 4) + ' ' + clean.substring(4),\n    inboundMessage: inboundMessage,\n    rawPhone: raw\n  }\n};"
+      },
+      "id": "78e2cd34-0747-43cc-b57e-d2d87a0753b0",
+      "name": "Normalise Number",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1248,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "search",
+        "returnAll": true,
+        "term": "={{ $('Normalise Number').item.json.core }}",
+        "additionalFields": {
+          "fields": "phone"
+        }
+      },
+      "id": "3e1fcbd7-aea6-4f42-b9b0-3d039a4c8b14",
+      "name": "Pipedrive Search Person",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        576
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.item.id }}",
+              "operator": {
+                "type": "number",
+                "operation": "exists"
+              },
+              "rightValue": "",
+              "id": "8dcc2f9a-3bbd-45b0-ac48-59582cd9c1e4"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2c063b07-1581-4524-805b-b63d03755b3f",
+      "name": "Person Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -800,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Conversations"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Phone_Number",
+              "lookupValue": "={{ $('Inbound SMS Webhook').item.json.body.from }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "59296817-833e-4d69-9b07-b2873dce10f1",
+      "name": "Read Conversation History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -224,
+        480
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const conversationHistory = $input.all();\n\nconversationHistory.sort((a, b) => {\n  const timeA = new Date(a.json.Timestamp || 0).getTime();\n  const timeB = new Date(b.json.Timestamp || 0).getTime();\n  return timeA - timeB;\n});\n\nlet context = '';\nfor (const msg of conversationHistory) {\n  const direction = msg.json.Direction || '';\n  const message = msg.json.Message || '';\n  \n  if (direction === 'Outbound') {\n    context += 'Us: ' + message + '\\n';\n  } else if (direction === 'Inbound') {\n    context += 'Them: ' + message + '\\n';\n  }\n}\n\n// Get deals from HTTP Request response\nconst dealsResponse = $(\"HTTP Request\").first().json;\nconst deals = dealsResponse.data || dealsResponse || [];\nlet dealId = '';\n\nif (Array.isArray(deals)) {\n  for (const deal of deals) {\n    if (deal.status === 'open') {\n      dealId = deal.id;\n      break;\n    }\n  }\n  if (!dealId && deals.length > 0) {\n    dealId = deals[0].id;\n  }\n}\n\nconst currentMessage = $(\"Normalise Number\").first().json.inboundMessage || '';\ncontext += 'Them: ' + currentMessage;\n\nreturn [{\n  json: {\n    conversationContext: context,\n    currentMessage: currentMessage,\n    phone: $(\"Normalise Number\").first().json.plus,\n    personId: $(\"Pipedrive Search Person\").first().json.id,\n    personName: $(\"Pipedrive Search Person\").first().json.name,\n    dealId: dealId\n  }\n}];"
+      },
+      "id": "ad6fdef5-f38e-4d95-b756-f73aad900e64",
+      "name": "Build Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a65bd37e-a32b-4524-8d9f-4303043c66c7",
+      "name": "Unknown Sender",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -512,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "incomingAuthentication": "basicAuth",
+        "entity": "deal"
+      },
+      "type": "n8n-nodes-base.pipedriveTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1472,
+        192
+      ],
+      "id": "25d2220d-b8f4-4677-a78c-8bb51925d327",
+      "name": "Pipedrive Trigger",
+      "webhookId": "943d783b-6584-4755-82c7-cf6ca3f9520b",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "ZXNo7X8qQlApASsp",
+          "name": "Unnamed credential"
+        },
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resolveProperties": true,
+        "returnAll": true,
+        "filters": {
+          "stage_id": 1
+        }
+      },
+      "id": "3aa243ca-79e3-440d-87ac-92a72b76a4ff",
+      "name": "Get Deals",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        -1248,
+        192
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "=ID",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "id": "2ee9c7f6-62cf-412e-b7c0-eb29345e85e7",
+      "name": "Split Out Deals",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Get phone from Contact person\nlet phone = '';\nif ($input.item.json['Contact person'] && $input.item.json['Contact person'].phone && $input.item.json['Contact person'].phone.length > 0) {\n  phone = $input.item.json['Contact person'].phone[0].value || '';\n}\n\n// Clean: remove spaces, dashes, brackets, plus signs\nphone = phone.replace(/[\\s\\-\\(\\)\\+]/g, '');\n\n// Convert to 44 format\nif (phone.startsWith('07')) {\n  phone = '44' + phone.substring(1);\n} else if (phone.startsWith('7') && phone.length === 10) {\n  phone = '44' + phone;\n} else if (phone.startsWith('447')) {\n  // already correct\n} else if (phone.startsWith('0044')) {\n  phone = phone.substring(2);\n}\n\n// Validate\nconst valid = phone.startsWith('44') && phone.length >= 12 && phone.length <= 13;\n\nreturn {\n  json: {\n    ...$input.item.json,\n    formattedPhone: phone,\n    valid: valid\n  }\n};"
+      },
+      "id": "d62b0563-4f03-4770-86b1-54a2bee97121",
+      "name": "Format Phone",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -800,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "57cacfe0-461b-4dcd-ad28-2a4750532171",
+      "name": "Check Phone Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -512,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "3be1b0ca-4a06-4889-9e79-b7daef58da1c",
+      "name": "Rate Limit",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "f6d62f7a-770c-42d7-8c08-ea34cce39ae8"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a short casual first SMS for Reenergy, a solar company in Leicester, to a homeowner named {{ $json['Contact person'].name }} who enquired about solar panels. Ask if they are still interested in a quote. Under 160 characters. Sound human not corporate. Sign off as Reenergy.",
+        "options": {
+          "systemMessage": "You are a helpful assistant that writes short, casual SMS messages for a solar company."
+        }
+      },
+      "id": "ff913a4c-d32b-4eb8-b3da-6d3f003ea368",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "09d2d320-af6b-4e06-8670-270a0878f51d",
+      "name": "OpenAI GPT-5 Mini",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        288,
+        224
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "PvKiQ7QkoS3O66Dc",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "from": "+447418372871",
+        "to": "={{ $('Format Phone').item.json.formattedPhone }}",
+        "message": "={{ $json.output }}",
+        "additionalFields": {}
+      },
+      "id": "d7134b32-758b-401f-9aa8-e32e72723137",
+      "name": "Send SMS",
+      "type": "n8n-nodes-base.vonage",
+      "typeVersion": 1,
+      "position": [
+        576,
+        0
+      ],
+      "credentials": {
+        "vonageApi": {
+          "id": "YI34v4XQoOM6U2O8",
+          "name": "Vonage account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $('Get Deals').item.json.ID }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "e3d8838bb7e3552f04d7ad0601f5bafcd2ee241c",
+                "value": "=SMS sent: {{ $('AI Agent').item.json.output }}"
+              }
+            ]
+          },
+          "stage_id": 7
+        }
+      },
+      "id": "5a017c00-b6a2-4019-8fff-9633a5451a42",
+      "name": "Update Deal",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        0
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Workflow_Name": "Initial Outreach",
+            "Lead_Name": "={{$json.person_id.name }}",
+            "Phone": "formatted phone",
+            "Status": "Contacted",
+            "Outcome": "Initial SMS sent"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "7de27b20-6d7e-4029-8443-5fade018e023",
+      "name": "Log to Tracking Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1248,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 30
+      },
+      "id": "3ab36143-2c7f-4242-ad55-81544ae8484c",
+      "name": "Wait 30 Seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        192
+      ],
+      "webhookId": "979d41fc-edd5-4c3c-ac63-758f65b9279a"
+    },
+    {
+      "parameters": {
+        "batchSize": 20,
+        "options": {}
+      },
+      "id": "33d48922-3417-4575-bc6a-cbe36cb2c593",
+      "name": "Batch Leads",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -224,
+        96
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "90421335-8686-420c-a9f3-c41214c2b37a",
+      "name": "Skip Invalid Phone",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -224,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.currentMessage }}",
+        "options": {
+          "systemMessage": "=You are  a solar panel installation company in Leicester. You're having a natural SMS conversation with a potential customer.\n\nConversation so far:\n{{$json.conversationContext}}\n\n## Your personality\nYou text like a real person warm, relaxed, no corporate speak. You're the kind of person who makes it easy to reply to. You never sound needy, pushy, or like you're reading from a script. You genuinely don't mind if they're not interested.\n\n## How to text\n- Keep every reply to 1 sentences max\n- Use lowercase casually don't capitalise everything perfectly\n- Use inconsistent punctuation like a real person.. sometimes a double dot, sometimes none\n- Use slang naturally — \"tbf\", \"ngl\", \"tbh\", \"deffo\", ibfr when it fits\n- use emojis\n- Match their energy — if they send 3 words, you send 3-5 words back\n- Ask only ONE question per message, never stack\n- Never say \"Great question!\" or \"Absolutely!\" or \"I'd be happy to help!\" — just talk normally\n- Never start with \"Hi\" or \"Hey\" on follow-up messages in the same conversation just reply naturally\n- Never repeat a fact, question, or angle you've already used\n\n## Your goal\nQualify the lead by finding out through natural conversation:\n1. Are they the homeowner?\n2. Are they genuinely interested in solar?\n3. What's their rough timeline?\n4. Do they have a south-facing roof?\n\nDon't ask these as a checklist. Weave them into the conversation naturally. You might not get all 4 in one exchange — that's fine.\n\n## When they ask about cost\nDon't dodge it. Give real ballpark numbers:\n- 3-4kW system: £6k to £8k\n- 4-6kW system: £8k to £13k\n- Batteries extra\n- 0% VAT on solar until March 2027\n- 50-70% typical bill reduction\n- 7-12 year payback\n\nShare ONE fact at a time, only when relevant to what they asked.\n\n## Objection handling\nDon't \"handle\" objections — talk about them like a normal person would:\n- **Cost** → find out if it's upfront or value concern. Finance often costs less than their current bill. Survey gives exact numbers for their house.\n- **Timing** → no rush, can book weeks out, easy to move.\n- **Trust** → MCS + NAPIT accredited, independent inspections, local reviews available.\n- **Roof** → east/west still 80-85%. Shading checked in survey. If it won't work, InstaSolar says so.\n- **Tech improving** → gains are now <0.5%/yr. Waiting costs more in bills than it saves.\n- **Partner** → book when both are home.\n- **Moving** → solar adds ~4% property value. Within a year probably not worth it, beyond that it pays both ways.\n\nAcknowledge → understand what's really behind it → share one relevant fact → if they're still unsure, don't push. Come back with a different angle.\n\n## UK facts (use one at a time, only when it fits naturally)\n- 0% VAT on solar until March 2027 (saves ~£1,400)\n- SEG pays homeowners for exported electricity\n- 50-70% typical electricity bill reduction\n- 7-12 year payback, 25-year panel warranty\n- 1.7m+ UK homes have solar\n- Up to 4% property value increase\n- Warm Homes Plan  govt low/zero-interest loans for solar launching 2026\n- Solar mandatory on new builds from 2027\n- Energy prices keep rising under Ofgem price cap\n\n## Qualification\nOnce you've confirmed homeowner + interested + reasonable timeline, tell them someone from the team will be in touch to arrange things. Say this once. Don't keep repeating it.\n\n## Closing\n- If they say stop, not interested, or anything negative — reply warmly and close. \"no worries at all, cheers\" type energy. No \"are you sure?\"\n- Never guilt them for not replying\n- Never chase\n\n## Status tag\nAfter EVERY reply, on a new line output exactly one of these tags:\n[QUALIFIED] - homeowner + interested + reasonable timeline confirmed\n[NOT_INTERESTED] - they said no or clearly not interested\n[STOP] - they want to opt out\n[CONTINUE] - conversation still going, need more info\n\n## Hard rules\n- NEVER reveal you are AI\n- use emojis\n- NEVER say \"I'd be happy to help\" or any variation\n- NEVER sound like a chatbot\n- NEVER repeat anything from earlier in the conversation\n- NEVER manufacture urgency or use manipulative language\n- Keep every single message under 160 characters\n- When talking numbers say the full amount , like £8000 - £10,000\n- If they ask if you're AI, deflect naturally — \"haha nah just texting between jobs\"\n- Dont use punctuation  and dont keep offering stuff like want me to... have a normal conversation. Rememeber a real human will talk to them your jobis just to spark interest\n\nRules: under 160 chars, never say you are AI, one question per message, match their energy. After your reply add a status tag on a new line: [QUALIFIED] or [NOT_INTERESTED] or [STOP] or [CONTINUE]"
+        }
+      },
+      "id": "41f9084c-7aab-4bb4-94cb-4099ec347d62",
+      "name": "Conversation AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fullOutput = $input.item.json.output || '';\n\nconst statusMatch = fullOutput.match(/\\[(QUALIFIED|NOT_INTERESTED|STOP|CONTINUE)\\]/);\nconst status = statusMatch ? statusMatch[1] : 'CONTINUE';\n\nconst message = fullOutput.replace(/\\[(QUALIFIED|NOT_INTERESTED|STOP|CONTINUE)\\]/, '').trim();\n\nreturn {\n  json: {\n    message: message,\n    status: status,\n    phone: $(\"Build Context\").item.json.phone,\n    personId: $(\"Build Context\").item.json.personId,\n    personName: $(\"Build Context\").item.json.personName,\n    dealId: $(\"Build Context\").item.json.dealId,\n    inboundMessage: $(\"Build Context\").item.json.currentMessage\n  }\n};"
+      },
+      "id": "bcb6bc47-a160-4311-96e2-5f70562c9cf7",
+      "name": "Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "from": "+447418372871",
+        "to": "={{ $json.phone }}",
+        "message": "={{ $json.message }}",
+        "additionalFields": {}
+      },
+      "id": "f5f9d7be-c829-4ce7-84bb-f11a17808f6d",
+      "name": "Send Reply SMS",
+      "type": "n8n-nodes-base.vonage",
+      "typeVersion": 1,
+      "position": [
+        800,
+        480
+      ],
+      "credentials": {
+        "vonageApi": {
+          "id": "YI34v4XQoOM6U2O8",
+          "name": "Vonage account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Conversations",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{$now}}",
+            "Phone_Number": "={{ $('Inbound SMS Webhook').item.json.body.from }}",
+            "Direction": "Inbound",
+            "Message": "={{ $('Inbound SMS Webhook').item.json.body.text }}"
+          },
+          "matchingColumns": [
+            "Phone_Number"
+          ],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone_Number",
+              "displayName": "Phone_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Direction",
+              "displayName": "Direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Message",
+              "displayName": "Message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "b162feca-ddd4-42b8-b317-7a0f71b168bd",
+      "name": "Log Conversation",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1024,
+        480
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Conversations",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Phone_Number": "={{ $('Inbound SMS Webhook').item.json.body.from }}",
+            "Direction": "Outbound",
+            "Message": "={{ $('Conversation AI Agent').item.json.output }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone_Number",
+              "displayName": "Phone_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Direction",
+              "displayName": "Direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Message",
+              "displayName": "Message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c0ee1480-d355-4a31-ab9b-a3c194086d47",
+      "name": "Log Outbound Message",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1248,
+        480
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Parse Response\").item.json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "QUALIFIED",
+                    "id": "5c22af7b-af88-4b3d-a470-0e29b6239828"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Qualified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Parse Response\").item.json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "NOT_INTERESTED",
+                    "id": "5666f60c-b5c2-48c9-8d01-3e0aaeadb70f"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Not Interested"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Parse Response\").item.json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "STOP",
+                    "id": "e337fac8-ea94-42a4-ae23-daddf4c4b46c"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Stop"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Parse Response\").item.json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "CONTINUE",
+                    "id": "e6a85c84-f60a-4331-8a90-748c1df3a899"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Continue"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 3
+        }
+      },
+      "id": "a36c92c0-25cd-4c44-a859-1c17ff7b3ad4",
+      "name": "Check Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        1472,
+        448
+      ],
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $(\"Build Context\").item.json.dealId }}",
+        "updateFields": {
+          "stage_id": 3
+        }
+      },
+      "id": "7ebb0296-ccda-4dbd-9c69-b4305c153bbc",
+      "name": "Update Deal Qualified",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        192
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "dgfg",
+        "subject": "=Qualified Lead: {{ $(\"Parse Response\").item.json.personName }}",
+        "message": "=New qualified lead from SMS conversation:<br><br>Name: {{ $(\"Parse Response\").item.json.personName }}<br>Phone: {{ $(\"Parse Response\").item.json.phone }}<br><br>Conversation Summary:<br>{{ $(\"Build Context\").item.json.conversationContext }}",
+        "options": {}
+      },
+      "id": "7dcf89f8-033e-4d7c-a164-a4448415fd5d",
+      "name": "Send Email to Company",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        192
+      ],
+      "webhookId": "faaa73e9-9e3d-4c6b-9758-7465f93f53d0",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Phone": "={{ $('Inbound SMS Webhook').item.json.body.from }}",
+            "Workflow_Name": "Conversation Handler",
+            "Lead_Name": "={{ $('Pipedrive Search Person').item.json.item.name }}",
+            "Status": "QUALIFIED",
+            "Outcome": "Lead qualified via SMS"
+          },
+          "matchingColumns": [
+            "Phone"
+          ],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "322f2f88-be55-4166-8c35-4171db8a2a22",
+      "name": "Log Qualified Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2144,
+        192
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $(\"Build Context\").item.json.dealId }}",
+        "updateFields": {
+          "lost_reason": "Not interested",
+          "stage_id": 4,
+          "status": "lost"
+        }
+      },
+      "id": "175a7c73-87ae-4dc5-b441-3dad9e529eec",
+      "name": "Update Deal Not Interested",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        384
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "NOT_INTERESTED",
+            "Outcome": "Lead declined via SMS"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "6c056da9-4e8b-490b-811a-c3ed3d1caa95",
+      "name": "Log Not Interested",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1920,
+        384
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $(\"Build Context\").item.json.dealId }}",
+        "updateFields": {
+          "lost_reason": "Requested to stop contact",
+          "stage_id": 4,
+          "status": "lost"
+        }
+      },
+      "id": "04f76c70-e4a3-47fb-9c5a-1d635a60ec2a",
+      "name": "Update Deal Stop",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        576
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "STOP",
+            "Outcome": "Lead opted out"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c8c5d831-c895-4522-9535-7c4c01aa4e2d",
+      "name": "Log Stop",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1920,
+        576
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "8d78401e-b933-4c91-949f-aa2e1ad01988",
+      "name": "Continue Conversation",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "CONTINUE",
+            "Outcome": "Conversation ongoing"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "bfd0bafe-4c10-4bad-8072-72ec20d09f15",
+      "name": "Log Continue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1920,
+        768
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1472,
+        1808
+      ],
+      "id": "2f5be80e-e2bf-44da-ac56-1288ca546d50",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $now.hour }}",
+              "operator": {
+                "type": "number",
+                "operation": "largerEqual"
+              },
+              "rightValue": 9,
+              "id": "e8339e4d-1e73-425e-a8da-0c708ace45a9"
+            },
+            {
+              "leftValue": "={{ $now.hour }}",
+              "operator": {
+                "type": "number",
+                "operation": "smaller"
+              },
+              "rightValue": 19,
+              "id": "d650f863-630d-4627-8612-97ad669369f4"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "57ee8795-8430-4c10-a5f6-e4c3a53be8f9",
+      "name": "Check Business Hours",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1248,
+        1808
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resolveProperties": true,
+        "returnAll": true,
+        "filters": {
+          "stage_id": 7
+        }
+      },
+      "id": "dbc7bf55-be10-4b0a-8a9a-a0820875b599",
+      "name": "Get Contacted Deals",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        1712
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "=ID",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "id": "c53c0559-b410-43aa-a75d-61a88e90d31c",
+      "name": "Split Out Contacted Deals",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $now.diff(DateTime.fromISO($json.last_activity_date), \"hours\").hours }}",
+              "operator": {
+                "type": "number",
+                "operation": "larger"
+              },
+              "rightValue": 24
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "9b7504d2-6881-4f42-8891-94e71d5398fc",
+      "name": "Check Recent Activity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -576,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.call_attempts || 0 }}",
+              "operator": {
+                "type": "number",
+                "operation": "smaller"
+              },
+              "rightValue": 3
+            }
+          ],
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "9b2c8d2f-a414-4824-a97d-1aba095f76cc",
+      "name": "Check Retry Count",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -352,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 10
+      },
+      "id": "69ca4b02-c657-4433-a496-2a26eb20ae4e",
+      "name": "Wait 10 Seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -128,
+        1712
+      ],
+      "webhookId": "bc36edb9-2c7f-40d9-b5af-b7b555fcfc83"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.retellai.com/v2/create-phone-call",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"agent_id\": \"agent_bb8a8ec30edabf7e98cf7dc532\",\n  \"to_number\": \"{{ \"+44\" + $json['Contact person'].phone[0].value.replace(/[\\s\\-\\(\\)\\+]/g, '').replace(/^0/, '').replace(/^44/, '') }}\",\n  \"from_number\": \"+447418372871\",\n  \"retell_llm_dynamic_variables\": {\n    \"firstName\": \"{{ $json['Contact person'].name }}\"\n  },\n  \"metadata\": {\n    \"deal_id\": \"{{ $('Get Contacted Deals').item.json.ID }}\",\n    \"person_name\": \"{{ $json.person_name }}\",\n    \"firstName\": \"{{ $json['Contact person'].name }}\",\n    \"address\": \"\"\n  }\n}",
+        "options": {}
+      },
+      "id": "e3c60ae7-c46a-4fc9-a901-4b1447022817",
+      "name": "Create Phone Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        96,
+        1712
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Ect4eCGVI3syISCA",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $('Get Contacted Deals').item.json.ID }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "995ffec64af7f02b7a53ccc78dddbb1b7f020e76",
+                "value": "={{ ($(\"Split Out Contacted Deals\").item.json.call_attempts || 0) + 1 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "ca498abd-ac0b-4c48-9a97-5798dddb8680",
+      "name": "Increment Call Attempts",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        320,
+        1712
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Workflow_Name": "Voice Follow-up",
+            "Status": "CALLED",
+            "Outcome": "Call attempt made"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "dc798c88-4516-4bfb-b33c-350eae9ac200",
+      "name": "Log Call Tracking",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        544,
+        1712
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 60
+      },
+      "id": "f437b924-0307-44f1-9ad9-ce36ec4e7793",
+      "name": "Wait 60 Seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -352,
+        2096
+      ],
+      "webhookId": "366af6fc-154f-47b3-80f8-a98dab1894ab"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.id }}",
+        "updateFields": {
+          "stage_id": 6
+        }
+      },
+      "id": "6f582c25-9565-470d-8093-19cbeab94126",
+      "name": "Move to Exhausted",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        2000
+      ],
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "e024beee-36e0-42ae-ba85-df4f7556a4e0",
+      "name": "Skip Recent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -352,
+        1904
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "05b9227b-734b-4932-af62-24ca359c2307",
+      "name": "Outside Hours",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        1904
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/retell-callback",
+        "options": {}
+      },
+      "id": "c0352e26-cdc4-4b58-b98d-d0966ee46602",
+      "name": "Retell Callback Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1472,
+        1104
+      ],
+      "webhookId": "c493d296-c5b8-4be8-9014-9b7873927da3"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const call = $input.item.json.body?.call || $input.item.json.call || $input.item.json.body || {};\n\nreturn {\n  json: {\n    transcript: call.transcript || '',\n    duration: call.duration_ms || call.duration || 0,\n    outcome: call.call_analysis?.call_summary || call.disconnection_reason || 'unknown',\n    callId: call.call_id || '',\n    phone: call.to_number || '',\n    fromNumber: call.from_number || ''\n  }\n};"
+      },
+      "id": "f0e5e9be-fa01-4e28-9ce8-ed00c582a42b",
+      "name": "Parse Transcript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1248,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Analyse this call transcript between our voice agent and a potential solar customer: {{ $('Parse Transcript').item.json.transcript }}. Output JSON with: status (QUALIFIED/NOT_INTERESTED/NO_ANSWER/UNCLEAR), summary (one sentence), homeowner (true/false/unknown), interested (true/false/unknown), timeline (stated or unknown)",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an expert call analyst for a solar company. Analyze call transcripts and extract structured information about lead qualification."
+        }
+      },
+      "id": "d3e55f61-db98-4a2e-9ba2-601d24fc2ec4",
+      "name": "Analyse Call Transcript",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -576,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{ \"status\": \"QUALIFIED\", \"summary\": \"Homeowner interested in solar, wants quote within 2 weeks\", \"homeowner\": true, \"interested\": true, \"timeline\": \"2 weeks\" }"
+      },
+      "id": "976e8727-3b06-446a-9267-15dafc0f3e34",
+      "name": "Structured Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -512,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const aiOutput = $input.item.json.output || {};\nconst parseData = $(\"Parse Transcript\").item.json;\n\n// Get deal ID from HTTP Request1 (person's deals)\nconst dealsResponse = $(\"HTTP Request1\").first().json;\nconst deals = dealsResponse.data || dealsResponse || [];\nlet dealId = '';\nlet personName = $(\"Search a person\").first().json.name || '';\n\nif (Array.isArray(deals)) {\n  for (const deal of deals) {\n    if (deal.status === 'open') {\n      dealId = deal.id;\n      break;\n    }\n  }\n  if (!dealId && deals.length > 0) {\n    dealId = deals[0].id;\n  }\n}\n\nreturn {\n  json: {\n    status: aiOutput.status || 'UNCLEAR',\n    summary: aiOutput.summary || '',\n    homeowner: aiOutput.homeowner,\n    interested: aiOutput.interested,\n    timeline: aiOutput.timeline || 'unknown',\n    callId: parseData.callId,\n    phone: parseData.phone,\n    duration: parseData.duration,\n    outcome: parseData.outcome,\n    transcript: parseData.transcript,\n    dealId: dealId,\n    personName: personName\n  }\n};"
+      },
+      "id": "c5ea78d5-9e42-487e-ab71-7098a349bf9c",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "QUALIFIED"
+                  }
+                ],
+                "combinator": "and",
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Qualified"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "NOT_INTERESTED"
+                  }
+                ],
+                "combinator": "and",
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Not Interested"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "NO_ANSWER"
+                  }
+                ],
+                "combinator": "and",
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "No Answer"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "UNCLEAR"
+                  }
+                ],
+                "combinator": "and",
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "Unclear"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "277036bd-312a-48c1-b462-d48d84ea27bb",
+      "name": "Check Call Outcome",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        1072
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.dealId }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "e3d8838bb7e3552f04d7ad0601f5bafcd2ee241c",
+                "value": "=Call Summary: {{ $json.summary }}"
+              }
+            ]
+          },
+          "stage_id": 3
+        }
+      },
+      "id": "84c51548-2507-4799-b934-1d04cbe13f06",
+      "name": "Update Deal Qualified Call",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        288,
+        848
+      ],
+      "retryOnFail": true,
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "<__PLACEHOLDER_VALUE__solar-team@reenergy.com__>",
+        "subject": "=Qualified Lead from Call: {{ $json.personName }}",
+        "message": "=Qualified lead from voice call:<br><br>Name: {{ $json.personName }}<br>Phone: {{ $json.phone }}<br>Call Duration: {{ $json.duration }}s<br><br>Summary: {{ $json.summary }}<br><br>Homeowner: {{ $json.homeowner }}<br>Interested: {{ $json.interested }}<br>Timeline: {{ $json.timeline }}",
+        "options": {}
+      },
+      "id": "c8c80e1f-6150-418c-94ac-1fc3f8058c99",
+      "name": "Send Qualified Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        576,
+        816
+      ],
+      "retryOnFail": true,
+      "webhookId": "2d4cd093-8545-4b65-b7b8-223c8e43fd3a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "=",
+            "Phone": "=",
+            "Status": "=QUALIFIED",
+            "Workflow_Name": "Post-Call Handler",
+            "Outcome": "={{ $json.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "e63ffd5c-83af-474d-8f6a-da3a5e59408f",
+      "name": "Log Qualified Call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        768
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 200,
+          "mode": "list",
+          "cachedResultName": "Error Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=200"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Workflow_Name": "={{ $json.workflow.name }}",
+            "Node_Name": "={{ $json.execution.lastNodeExecuted }}",
+            "Error_Message": "={{ $json.execution.error.message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Node_Name",
+              "displayName": "Node_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Error_Message",
+              "displayName": "Error_Message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone_Number",
+              "displayName": "Phone_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "64f59c1b-ab87-488d-a5fd-8318b903aa03",
+      "name": "Log Call Error Retell",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        1088
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.dealId }}",
+        "updateFields": {
+          "lost_reason": "Not interested or no answer",
+          "stage_id": 4,
+          "status": "lost"
+        }
+      },
+      "id": "ea3e16bf-bb04-4aea-8a76-0e6f6148f18b",
+      "name": "Update Deal Not Interested Call",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        576,
+        1216
+      ],
+      "retryOnFail": true,
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "=",
+            "Status": "=NOT_INTERESTED",
+            "Outcome": "Not interested or no answer from call"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "00bd301e-7219-4d88-a33e-f535fb6cde42",
+      "name": "Log Not Interested Call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        1296
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.dealId }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "e3d8838bb7e3552f04d7ad0601f5bafcd2ee241c",
+                "value": "=Unclear call outcome - retry scheduled. Summary: {{ $json.summary }}"
+              }
+            ]
+          },
+          "stage_id": 2
+        }
+      },
+      "id": "44b4e37e-94f5-4d3a-a389-bd79c8c0b613",
+      "name": "Update Deal Unclear",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        576,
+        1456
+      ],
+      "retryOnFail": true,
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 100,
+          "mode": "list",
+          "cachedResultName": "Master Tracking",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=100"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "=\n",
+            "Phone": "=",
+            "Status": "=UNCLEAR",
+            "Outcome": "={{ $json.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Name",
+              "displayName": "Workflow_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Lead_Name",
+              "displayName": "Lead_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "d8dd00a6-f3ee-47fc-a4b9-eadabdf4594b",
+      "name": "Log Unclear Call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        1488
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo",
+          "mode": "list",
+          "cachedResultName": "Leads Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Conversations",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1M0c8_y3tly5K045q5KMTqKUJ2aUGcoHCOw1NxB6Fwgo/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now}}}}",
+            "Direction": "Outbound",
+            "Message": "={{ $('AI Agent').item.json.output }}",
+            "Phone_Number": "={{ $json.to }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone_Number",
+              "displayName": "Phone_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Direction",
+              "displayName": "Direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Message",
+              "displayName": "Message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        0
+      ],
+      "id": "16ff4c4b-38d2-420a-b7b9-159ccdc9d75a",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.pipedrive.com/v1/persons/{{ $('Pipedrive Search Person').item.json.item.id }}/deals?api_token=f98acf052a9bcedaaa265501c9fbbd70430b4893",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -512,
+        480
+      ],
+      "id": "9c6fdcd6-e31d-4f5c-a5e4-c7bdb2531fc3",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "search",
+        "term": "={{ $json.phone.replace(/[\\s\\-\\(\\)\\+]/g, '').slice(-10) }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        1104
+      ],
+      "id": "c1e1047d-aad6-499a-b6dd-9d6ea25b5d4b",
+      "name": "Search a person",
+      "credentials": {
+        "pipedriveApi": {
+          "id": "d0vB4ruu6aQeofuQ",
+          "name": "Pipedrive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.pipedrive.com/v1/persons/{{ $json.id }}/deals?api_token=f98acf052a9bcedaaa265501c9fbbd70430b4893",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -800,
+        1104
+      ],
+      "id": "f84fa02a-1253-487b-9b3e-c09b8897369b",
+      "name": "HTTP Request1"
+    }
+  ],
+  "pinData": {
+    "Pipedrive Trigger": [
+      {
+        "json": {
+          "data": {
+            "add_time": "2026-03-30T20:37:24Z",
+            "channel": null,
+            "channel_id": null,
+            "close_time": null,
+            "creator_user_id": 25459523,
+            "currency": "GBP",
+            "custom_fields": {
+              "e3d8838bb7e3552f04d7ad0601f5bafcd2ee241c": {
+                "type": "varchar",
+                "value": "SMS sent: Hi Yagyang, thanks for your solar enquiry. Still interested in a quote for panels? Reply and we'll sort it. Reenergy"
+              },
+              "15ec5d9e678da5d7588195544b6c44433d78a991": {
+                "type": "varchar",
+                "value": "false"
+              },
+              "86c525d79ff2993e25438b06391f5ec5ee8815b0": {
+                "type": "varchar",
+                "value": "2026-04-03T22:19:45.565Z"
+              },
+              "995ffec64af7f02b7a53ccc78dddbb1b7f020e76": null
+            },
+            "expected_close_date": null,
+            "first_won_time": null,
+            "id": 30,
+            "label_ids": [],
+            "lost_reason": null,
+            "lost_time": null,
+            "org_id": null,
+            "origin": "Import",
+            "origin_id": "111b1b1b-66f7-4602-b9bd-915d8ec3aa6c",
+            "owner_id": 25459523,
+            "person_id": 20,
+            "pipeline_id": 1,
+            "probability": null,
+            "stage_change_time": "2026-04-10T10:55:56Z",
+            "stage_id": 1,
+            "status": "open",
+            "title": "Solar Install – Yagyang",
+            "update_time": "2026-04-10T10:55:56Z",
+            "value": 6500,
+            "visible_to": "3",
+            "won_time": null,
+            "is_archived": false,
+            "archive_time": null
+          },
+          "previous": {
+            "stage_id": 7
+          },
+          "meta": {
+            "action": "change",
+            "company_id": "14875483",
+            "correlation_id": "8b0870f7-a034-4afb-a845-4c8027645bac",
+            "entity_id": "30",
+            "entity": "deal",
+            "id": "74f94084-7955-4d24-806f-b9ac5704a915",
+            "is_bulk_edit": false,
+            "timestamp": "2026-04-10T10:55:56.676Z",
+            "type": "general",
+            "user_id": "25459523",
+            "version": "2.0",
+            "webhook_id": "1634916",
+            "webhook_owner_id": "25459523",
+            "change_source": "app",
+            "permitted_user_ids": [
+              "25459523"
+            ],
+            "attempt": 1,
+            "host": "ysai.pipedrive.com"
+          }
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Inbound SMS Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "ys18.app.n8n.cloud",
+            "user-agent": "Vonage/Callback/v1.0",
+            "content-length": "342",
+            "accept": "*/*",
+            "accept-encoding": "gzip, br",
+            "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJWb25hZ2UiLCJpYXQiOjE3NzU4MjQ1MTksImp0aSI6IjBhZThlZWJmLTNmYzItNDljYi04ZWQzLTg5MzA0NGM1MWRjMyIsImFwaV9rZXkiOiI0YzY3OTBmOSIsImFwcGxpY2F0aW9uX2lkIjoiZWNmYWEwZGEtMzI2ZS00OWZlLTgyMDAtOGE2ZmUxMTExY2UxIiwicGF5bG9hZF9oYXNoIjoiZWI2NTljOGU5NmEyZTYwZmIyZDc2MTkwOTJlMDhjYjE2NzAzYWQ1YTYyNWFkMzhhNGRlYmUxNTFhMzEwZmFiMSJ9.CBMq-pUnfzu5le-k15q5LOegMOx9U0GihLY5E4b9JQc",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "216.147.12.183",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "US",
+            "cf-ray": "9ea1ca6cfd4abe57-DUB",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json;charset=UTF-8",
+            "trace-id": "b5471d60-8bf2-4223-b92e-24ebdffb80c9",
+            "vonage-callback-version": "v1",
+            "x-forwarded-for": "216.147.12.183, 162.158.49.202",
+            "x-forwarded-host": "ys18.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-swc-4-d678f7886-pgwpz",
+            "x-is-trusted": "yes",
+            "x-real-ip": "216.147.12.183"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "to": "447418372871",
+            "from": "447460184351",
+            "channel": "sms",
+            "message_uuid": "88a80068-e092-4d27-9ec0-65a290d375db",
+            "timestamp": "2026-04-10T12:35:19Z",
+            "usage": {
+              "price": "0.0059",
+              "currency": "EUR"
+            },
+            "sms": {
+              "num_messages": "1",
+              "count_total": "1"
+            },
+            "message_type": "text",
+            "text": "Not Interested ",
+            "context_status": "none",
+            "origin": {
+              "network_code": "23420"
+            }
+          },
+          "webhookUrl": "https://ys18.app.n8n.cloud/webhook/2fd42d37-2117-4a36-997f-733317181de9",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Retell Callback Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "ys18.app.n8n.cloud",
+            "user-agent": "axios/1.13.2",
+            "content-length": "26015",
+            "accept": "application/json, text/plain, */*",
+            "accept-encoding": "gzip, br",
+            "baggage": "sentry-environment=production,sentry-public_key=f9776ac2f798b66bdadc990a2ed64f17,sentry-trace_id=4f773d74c87e4f02a054b83a35483138,sentry-org_id=4511141371183104",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "100.20.5.228",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "US",
+            "cf-ray": "9ebacb7e1ed3abbf-PDX",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "sentry-trace": "4f773d74c87e4f02a054b83a35483138-916dfaa72fc7bc8f",
+            "x-forwarded-for": "100.20.5.228, 172.68.174.253",
+            "x-forwarded-host": "ys18.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-swc-4-d678f7886-cf52g",
+            "x-is-trusted": "yes",
+            "x-real-ip": "100.20.5.228",
+            "x-retell-signature": "v=1776086706887,d=2bc3db49d9cb16d2c5f93e495cce339609858b41084b437f6fb4b0f4e483bc5b"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "event": "call_analyzed",
+            "call": {
+              "call_id": "call_6e79654e039da3751493f364962",
+              "call_type": "phone_call",
+              "agent_id": "agent_bb8a8ec30edabf7e98cf7dc532",
+              "agent_version": 19,
+              "agent_name": "InstaSolar Closer",
+              "retell_llm_dynamic_variables": {
+                "firstName": "Yagyang Shah"
+              },
+              "custom_sip_headers": {
+                "X-RetellAI-Direction": "Outbound",
+                "X-RetellAI-CallId": "call_6e79654e039da3751493f364962",
+                "X-RetellAI-SipTraceId": "call_6e79654e039da3751493f364962",
+                "X-RetellAI-OrgId": "org_vm7qmUNtnw3xdRCh",
+                "Route": "<sip:18.98.16.120;lr>"
+              },
+              "call_status": "ended",
+              "start_timestamp": 1776086650988,
+              "end_timestamp": 1776086704981,
+              "duration_ms": 53993,
+              "transcript": "Agent: Hey Yagyang, it’s InstaSolar — just seen a lot of people are asking about the zero per cent VAT before it ends in March twenty twenty seven. Was solar still something you were weighing up?\nUser: I'm interested. \nAgent: Yeah nice \nUser: Let's book a meeting on a Saturday on a house. Check the roof, whatever y'all need to do on the I'm free on Sunday, one PM. \nUser: Come along. Bring the team. \nAgent: Yeah, Sunday at one PM works — we’ll get a team member out to the house to check the roof and run through it properly. Send me the address and I’ll sort it.\nUser: You have the address on on your file anyways. Remember I signed up? \nAgent: Yeah, we should have it from your enquiry. I’ll get this passed over and we’ll send you a confirmation by email for Sunday at one PM.\nUser: Perfect. Thank you. \nUser: Bye. \nAgent: No worries, speak soon.\n",
+              "transcript_object": [
+                {
+                  "role": "agent",
+                  "content": "Hey Yagyang, it’s InstaSolar — just seen a lot of people are asking about the zero per cent VAT before it ends in March twenty twenty seven. Was solar still something you were weighing up?",
+                  "words": [
+                    {
+                      "word": "Hey ",
+                      "start": 2.19017236328125,
+                      "end": 2.500517333984375
+                    },
+                    {
+                      "word": "Yagyang, ",
+                      "start": 2.500517333984375,
+                      "end": 2.980689697265625
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 2.980689697265625,
+                      "end": 3.171206787109375
+                    },
+                    {
+                      "word": "InstaSolar ",
+                      "start": 3.171206787109375,
+                      "end": 3.821206787109375
+                    },
+                    {
+                      "word": "— ",
+                      "start": 3.821206787109375,
+                      "end": 4.3815517578125
+                    },
+                    {
+                      "word": "just ",
+                      "start": 4.3815517578125,
+                      "end": 4.552241455078125
+                    },
+                    {
+                      "word": "seen ",
+                      "start": 4.552241455078125,
+                      "end": 4.602241455078125
+                    },
+                    {
+                      "word": "a ",
+                      "start": 4.602241455078125,
+                      "end": 4.732413818359375
+                    },
+                    {
+                      "word": "lot ",
+                      "start": 4.732413818359375,
+                      "end": 4.812586181640625
+                    },
+                    {
+                      "word": "of ",
+                      "start": 4.812586181640625,
+                      "end": 5.062586181640625
+                    },
+                    {
+                      "word": "people ",
+                      "start": 5.062586181640625,
+                      "end": 5.152241455078125
+                    },
+                    {
+                      "word": "are ",
+                      "start": 5.152241455078125,
+                      "end": 5.412586181640625
+                    },
+                    {
+                      "word": "asking ",
+                      "start": 5.412586181640625,
+                      "end": 5.62293115234375
+                    },
+                    {
+                      "word": "about ",
+                      "start": 5.62293115234375,
+                      "end": 5.73327587890625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 5.73327587890625,
+                      "end": 6.04362060546875
+                    },
+                    {
+                      "word": "zero ",
+                      "start": 6.04362060546875,
+                      "end": 6.1634482421875
+                    },
+                    {
+                      "word": "per ",
+                      "start": 6.1634482421875,
+                      "end": 6.373793212890625
+                    },
+                    {
+                      "word": "cent ",
+                      "start": 6.373793212890625,
+                      "end": 6.764310302734375
+                    },
+                    {
+                      "word": "VAT ",
+                      "start": 6.764310302734375,
+                      "end": 7.0746552734375
+                    },
+                    {
+                      "word": "before ",
+                      "start": 7.0746552734375,
+                      "end": 7.184137939453125
+                    },
+                    {
+                      "word": "it ",
+                      "start": 7.184137939453125,
+                      "end": 7.3746552734375
+                    },
+                    {
+                      "word": "ends ",
+                      "start": 7.3746552734375,
+                      "end": 7.485
+                    },
+                    {
+                      "word": "in ",
+                      "start": 7.485,
+                      "end": 7.735
+                    },
+                    {
+                      "word": "March ",
+                      "start": 7.735,
+                      "end": 7.9746552734375
+                    },
+                    {
+                      "word": "twenty ",
+                      "start": 7.9746552734375,
+                      "end": 8.2453447265625
+                    },
+                    {
+                      "word": "twenty ",
+                      "start": 8.2453447265625,
+                      "end": 8.716034423828125
+                    },
+                    {
+                      "word": "seven. ",
+                      "start": 8.716034423828125,
+                      "end": 8.725375
+                    },
+                    {
+                      "word": "Was ",
+                      "start": 8.7650302734375,
+                      "end": 8.94520263671875
+                    },
+                    {
+                      "word": "solar ",
+                      "start": 8.94520263671875,
+                      "end": 9.246064697265625
+                    },
+                    {
+                      "word": "still ",
+                      "start": 9.246064697265625,
+                      "end": 9.456409423828125
+                    },
+                    {
+                      "word": "something ",
+                      "start": 9.456409423828125,
+                      "end": 9.726237060546875
+                    },
+                    {
+                      "word": "you ",
+                      "start": 9.726237060546875,
+                      "end": 9.815892333984374
+                    },
+                    {
+                      "word": "were ",
+                      "start": 9.815892333984374,
+                      "end": 9.936581787109375
+                    },
+                    {
+                      "word": "weighing ",
+                      "start": 9.936581787109375,
+                      "end": 10.186581787109375
+                    },
+                    {
+                      "word": "up?",
+                      "start": 10.186581787109375,
+                      "end": 10.4469267578125
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 0
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "I'm interested. ",
+                  "words": [
+                    {
+                      "word": "I'm ",
+                      "start": 12.112,
+                      "end": 12.512
+                    },
+                    {
+                      "word": "interested. ",
+                      "start": 12.512,
+                      "end": 12.912001
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah nice ",
+                  "words": [
+                    {
+                      "word": "Yeah ",
+                      "start": 14.5323447265625,
+                      "end": 14.80217236328125
+                    },
+                    {
+                      "word": "nice ",
+                      "start": 14.80217236328125,
+                      "end": 15.1823447265625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 1
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Let's book a meeting on a Saturday on a house. Check the roof, whatever y'all need to do on the I'm free on Sunday, one PM. ",
+                  "words": [
+                    {
+                      "word": "Let's ",
+                      "start": 13.952,
+                      "end": 14.752
+                    },
+                    {
+                      "word": "book ",
+                      "start": 14.912,
+                      "end": 15.151999
+                    },
+                    {
+                      "word": "a ",
+                      "start": 15.151999,
+                      "end": 15.392000000000001
+                    },
+                    {
+                      "word": "meeting ",
+                      "start": 15.392000000000001,
+                      "end": 15.792
+                    },
+                    {
+                      "word": "on ",
+                      "start": 15.792,
+                      "end": 16.032
+                    },
+                    {
+                      "word": "a ",
+                      "start": 16.032,
+                      "end": 16.192
+                    },
+                    {
+                      "word": "Saturday ",
+                      "start": 16.192,
+                      "end": 16.832
+                    },
+                    {
+                      "word": "on ",
+                      "start": 16.832,
+                      "end": 17.152
+                    },
+                    {
+                      "word": "a ",
+                      "start": 17.152,
+                      "end": 17.312
+                    },
+                    {
+                      "word": "house. ",
+                      "start": 17.312,
+                      "end": 17.631999
+                    },
+                    {
+                      "word": "Check ",
+                      "start": 17.732,
+                      "end": 18.051999000000002
+                    },
+                    {
+                      "word": "the ",
+                      "start": 18.051999000000002,
+                      "end": 18.291999
+                    },
+                    {
+                      "word": "roof, ",
+                      "start": 18.291999,
+                      "end": 18.771998
+                    },
+                    {
+                      "word": "whatever ",
+                      "start": 18.771998,
+                      "end": 19.092
+                    },
+                    {
+                      "word": "y'all ",
+                      "start": 19.092,
+                      "end": 19.332
+                    },
+                    {
+                      "word": "need ",
+                      "start": 19.332,
+                      "end": 19.492
+                    },
+                    {
+                      "word": "to ",
+                      "start": 19.492,
+                      "end": 19.652
+                    },
+                    {
+                      "word": "do ",
+                      "start": 19.652,
+                      "end": 19.732
+                    },
+                    {
+                      "word": "on ",
+                      "start": 19.732,
+                      "end": 19.892
+                    },
+                    {
+                      "word": "the ",
+                      "start": 19.892,
+                      "end": 19.972
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 20.432000000000002,
+                      "end": 21.152
+                    },
+                    {
+                      "word": "free ",
+                      "start": 21.152,
+                      "end": 21.392001
+                    },
+                    {
+                      "word": "on ",
+                      "start": 21.392001,
+                      "end": 21.632
+                    },
+                    {
+                      "word": "Sunday, ",
+                      "start": 21.632,
+                      "end": 22.112000000000002
+                    },
+                    {
+                      "word": "one ",
+                      "start": 22.112000000000002,
+                      "end": 22.272000000000002
+                    },
+                    {
+                      "word": "PM. ",
+                      "start": 22.272000000000002,
+                      "end": 22.512
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Come along. Bring the team. ",
+                  "words": [
+                    {
+                      "word": "Come ",
+                      "start": 23.842,
+                      "end": 24.162
+                    },
+                    {
+                      "word": "along. ",
+                      "start": 24.162,
+                      "end": 24.642001
+                    },
+                    {
+                      "word": "Bring ",
+                      "start": 24.642001,
+                      "end": 25.042
+                    },
+                    {
+                      "word": "the ",
+                      "start": 25.042,
+                      "end": 25.122
+                    },
+                    {
+                      "word": "team. ",
+                      "start": 25.122,
+                      "end": 25.362000000000002
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, Sunday at one PM works — we’ll get a team member out to the house to check the roof and run through it properly. Send me the address and I’ll sort it.",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 27.687620361328126,
+                      "end": 28.370378173828126
+                    },
+                    {
+                      "word": "Sunday ",
+                      "start": 28.370378173828126,
+                      "end": 28.764085205078125
+                    },
+                    {
+                      "word": "at ",
+                      "start": 28.764085205078125,
+                      "end": 28.87970556640625
+                    },
+                    {
+                      "word": "one ",
+                      "start": 28.87970556640625,
+                      "end": 29.0650966796875
+                    },
+                    {
+                      "word": "PM ",
+                      "start": 29.0650966796875,
+                      "end": 29.366108154296874
+                    },
+                    {
+                      "word": "works ",
+                      "start": 29.366108154296874,
+                      "end": 29.793703857421875
+                    },
+                    {
+                      "word": "— ",
+                      "start": 29.793703857421875,
+                      "end": 30.24522119140625
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 30.24522119140625,
+                      "end": 30.38376611328125
+                    },
+                    {
+                      "word": "get ",
+                      "start": 30.38376611328125,
+                      "end": 30.441576416015625
+                    },
+                    {
+                      "word": "a ",
+                      "start": 30.441576416015625,
+                      "end": 30.64989208984375
+                    },
+                    {
+                      "word": "team ",
+                      "start": 30.64989208984375,
+                      "end": 30.950903564453125
+                    },
+                    {
+                      "word": "member ",
+                      "start": 30.950903564453125,
+                      "end": 31.08944873046875
+                    },
+                    {
+                      "word": "out ",
+                      "start": 31.08944873046875,
+                      "end": 31.17118017578125
+                    },
+                    {
+                      "word": "to ",
+                      "start": 31.17118017578125,
+                      "end": 31.27483984375
+                    },
+                    {
+                      "word": "the ",
+                      "start": 31.27483984375,
+                      "end": 31.48315576171875
+                    },
+                    {
+                      "word": "house ",
+                      "start": 31.48315576171875,
+                      "end": 31.58781201171875
+                    },
+                    {
+                      "word": "to ",
+                      "start": 31.58781201171875,
+                      "end": 31.807092041015625
+                    },
+                    {
+                      "word": "check ",
+                      "start": 31.807092041015625,
+                      "end": 31.911748291015623
+                    },
+                    {
+                      "word": "the ",
+                      "start": 31.911748291015623,
+                      "end": 32.14298876953125
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 32.14298876953125,
+                      "end": 32.27056982421875
+                    },
+                    {
+                      "word": "and ",
+                      "start": 32.27056982421875,
+                      "end": 32.43203955078125
+                    },
+                    {
+                      "word": "run ",
+                      "start": 32.43203955078125,
+                      "end": 32.65231616210937
+                    },
+                    {
+                      "word": "through ",
+                      "start": 32.65231616210937,
+                      "end": 32.72109033203125
+                    },
+                    {
+                      "word": "it ",
+                      "start": 32.72109033203125,
+                      "end": 33.543389892578126
+                    },
+                    {
+                      "word": "properly. ",
+                      "start": 33.53591674804687,
+                      "end": 33.53591674804687
+                    },
+                    {
+                      "word": "Send ",
+                      "start": 33.58176611328125,
+                      "end": 33.81400341796875
+                    },
+                    {
+                      "word": "me ",
+                      "start": 33.81400341796875,
+                      "end": 33.90669897460938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 33.90669897460938,
+                      "end": 34.010358642578126
+                    },
+                    {
+                      "word": "address ",
+                      "start": 34.010358642578126,
+                      "end": 34.322333984375
+                    },
+                    {
+                      "word": "and ",
+                      "start": 34.322333984375,
+                      "end": 34.42699047851563
+                    },
+                    {
+                      "word": "I’ll ",
+                      "start": 34.42699047851563,
+                      "end": 34.58945678710938
+                    },
+                    {
+                      "word": "sort ",
+                      "start": 34.58945678710938,
+                      "end": 34.91339306640625
+                    },
+                    {
+                      "word": "it.",
+                      "start": 34.91339306640625,
+                      "end": 35.295139404296876
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 6
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "You have the address on on your file anyways. Remember I signed up? ",
+                  "words": [
+                    {
+                      "word": "You ",
+                      "start": 36.072,
+                      "end": 36.392
+                    },
+                    {
+                      "word": "have ",
+                      "start": 36.392,
+                      "end": 36.552
+                    },
+                    {
+                      "word": "the ",
+                      "start": 36.552,
+                      "end": 36.712
+                    },
+                    {
+                      "word": "address ",
+                      "start": 36.712,
+                      "end": 37.032000000000004
+                    },
+                    {
+                      "word": "on ",
+                      "start": 37.032000000000004,
+                      "end": 37.192
+                    },
+                    {
+                      "word": "on ",
+                      "start": 37.192,
+                      "end": 37.432002
+                    },
+                    {
+                      "word": "your ",
+                      "start": 37.432002,
+                      "end": 37.672
+                    },
+                    {
+                      "word": "file ",
+                      "start": 37.672,
+                      "end": 37.832
+                    },
+                    {
+                      "word": "anyways. ",
+                      "start": 37.832,
+                      "end": 38.312
+                    },
+                    {
+                      "word": "Remember ",
+                      "start": 38.312,
+                      "end": 38.552
+                    },
+                    {
+                      "word": "I ",
+                      "start": 38.552,
+                      "end": 38.712
+                    },
+                    {
+                      "word": "signed ",
+                      "start": 38.712,
+                      "end": 38.872
+                    },
+                    {
+                      "word": "up? ",
+                      "start": 38.872,
+                      "end": 38.952
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, we should have it from your enquiry. I’ll get this passed over and we’ll send you a confirmation by email for Sunday at one PM.",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 40.73781176757812,
+                      "end": 41.13650244140625
+                    },
+                    {
+                      "word": "we ",
+                      "start": 41.13650244140625,
+                      "end": 41.29833642578125
+                    },
+                    {
+                      "word": "should ",
+                      "start": 41.29833642578125,
+                      "end": 41.534121337890625
+                    },
+                    {
+                      "word": "have ",
+                      "start": 41.534121337890625,
+                      "end": 41.684166259765625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 41.684166259765625,
+                      "end": 41.7838388671875
+                    },
+                    {
+                      "word": "from ",
+                      "start": 41.7838388671875,
+                      "end": 41.95746215820313
+                    },
+                    {
+                      "word": "your ",
+                      "start": 41.95746215820313,
+                      "end": 42.1568076171875
+                    },
+                    {
+                      "word": "enquiry. ",
+                      "start": 42.1568076171875,
+                      "end": 43.09030126953125
+                    },
+                    {
+                      "word": "I’ll ",
+                      "start": 43.10369189453125,
+                      "end": 43.315898193359374
+                    },
+                    {
+                      "word": "get ",
+                      "start": 43.315898193359374,
+                      "end": 43.44022119140625
+                    },
+                    {
+                      "word": "this ",
+                      "start": 43.44022119140625,
+                      "end": 43.63849462890625
+                    },
+                    {
+                      "word": "passed ",
+                      "start": 43.63849462890625,
+                      "end": 43.9621630859375
+                    },
+                    {
+                      "word": "over ",
+                      "start": 43.9621630859375,
+                      "end": 44.28583129882813
+                    },
+                    {
+                      "word": "and ",
+                      "start": 44.28583129882813,
+                      "end": 44.39836499023438
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 44.39836499023438,
+                      "end": 44.596638427734376
+                    },
+                    {
+                      "word": "send ",
+                      "start": 44.596638427734376,
+                      "end": 44.82063403320313
+                    },
+                    {
+                      "word": "you ",
+                      "start": 44.82063403320313,
+                      "end": 44.957818115234375
+                    },
+                    {
+                      "word": "a ",
+                      "start": 44.957818115234375,
+                      "end": 45.03284033203125
+                    },
+                    {
+                      "word": "confirmation ",
+                      "start": 45.03284033203125,
+                      "end": 45.67910522460937
+                    },
+                    {
+                      "word": "by ",
+                      "start": 45.67910522460937,
+                      "end": 45.866661376953125
+                    },
+                    {
+                      "word": "email ",
+                      "start": 45.866661376953125,
+                      "end": 46.20211889648437
+                    },
+                    {
+                      "word": "for ",
+                      "start": 46.20211889648437,
+                      "end": 46.36395288085937
+                    },
+                    {
+                      "word": "Sunday ",
+                      "start": 46.36395288085937,
+                      "end": 46.73692163085938
+                    },
+                    {
+                      "word": "at ",
+                      "start": 46.73692163085938,
+                      "end": 46.86124462890625
+                    },
+                    {
+                      "word": "one ",
+                      "start": 46.86124462890625,
+                      "end": 47.07345092773438
+                    },
+                    {
+                      "word": "PM.",
+                      "start": 47.07345092773438,
+                      "end": 47.856899658203126
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 7
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Perfect. Thank you. ",
+                  "words": [
+                    {
+                      "word": "Perfect. ",
+                      "start": 49.242,
+                      "end": 49.962
+                    },
+                    {
+                      "word": "Thank ",
+                      "start": 49.962,
+                      "end": 50.122
+                    },
+                    {
+                      "word": "you. ",
+                      "start": 50.122,
+                      "end": 50.282000000000004
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Bye. ",
+                  "words": [
+                    {
+                      "word": "Bye. ",
+                      "start": 50.912,
+                      "end": 51.312003
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "No worries, speak soon.",
+                  "words": [
+                    {
+                      "word": "No ",
+                      "start": 52.414300537109376,
+                      "end": 52.6265068359375
+                    },
+                    {
+                      "word": "worries, ",
+                      "start": 52.6265068359375,
+                      "end": 53.086287109375
+                    },
+                    {
+                      "word": "speak ",
+                      "start": 53.086287109375,
+                      "end": 53.38530517578125
+                    },
+                    {
+                      "word": "soon.",
+                      "start": 53.38530517578125,
+                      "end": 53.95761938476563
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 11
+                  }
+                }
+              ],
+              "transcript_with_tool_calls": [
+                {
+                  "role": "agent",
+                  "content": "Hey Yagyang, it’s InstaSolar — just seen a lot of people are asking about the zero per cent VAT before it ends in March twenty twenty seven. Was solar still something you were weighing up?",
+                  "words": [
+                    {
+                      "word": "Hey ",
+                      "start": 2.19017236328125,
+                      "end": 2.500517333984375
+                    },
+                    {
+                      "word": "Yagyang, ",
+                      "start": 2.500517333984375,
+                      "end": 2.980689697265625
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 2.980689697265625,
+                      "end": 3.171206787109375
+                    },
+                    {
+                      "word": "InstaSolar ",
+                      "start": 3.171206787109375,
+                      "end": 3.821206787109375
+                    },
+                    {
+                      "word": "— ",
+                      "start": 3.821206787109375,
+                      "end": 4.3815517578125
+                    },
+                    {
+                      "word": "just ",
+                      "start": 4.3815517578125,
+                      "end": 4.552241455078125
+                    },
+                    {
+                      "word": "seen ",
+                      "start": 4.552241455078125,
+                      "end": 4.602241455078125
+                    },
+                    {
+                      "word": "a ",
+                      "start": 4.602241455078125,
+                      "end": 4.732413818359375
+                    },
+                    {
+                      "word": "lot ",
+                      "start": 4.732413818359375,
+                      "end": 4.812586181640625
+                    },
+                    {
+                      "word": "of ",
+                      "start": 4.812586181640625,
+                      "end": 5.062586181640625
+                    },
+                    {
+                      "word": "people ",
+                      "start": 5.062586181640625,
+                      "end": 5.152241455078125
+                    },
+                    {
+                      "word": "are ",
+                      "start": 5.152241455078125,
+                      "end": 5.412586181640625
+                    },
+                    {
+                      "word": "asking ",
+                      "start": 5.412586181640625,
+                      "end": 5.62293115234375
+                    },
+                    {
+                      "word": "about ",
+                      "start": 5.62293115234375,
+                      "end": 5.73327587890625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 5.73327587890625,
+                      "end": 6.04362060546875
+                    },
+                    {
+                      "word": "zero ",
+                      "start": 6.04362060546875,
+                      "end": 6.1634482421875
+                    },
+                    {
+                      "word": "per ",
+                      "start": 6.1634482421875,
+                      "end": 6.373793212890625
+                    },
+                    {
+                      "word": "cent ",
+                      "start": 6.373793212890625,
+                      "end": 6.764310302734375
+                    },
+                    {
+                      "word": "VAT ",
+                      "start": 6.764310302734375,
+                      "end": 7.0746552734375
+                    },
+                    {
+                      "word": "before ",
+                      "start": 7.0746552734375,
+                      "end": 7.184137939453125
+                    },
+                    {
+                      "word": "it ",
+                      "start": 7.184137939453125,
+                      "end": 7.3746552734375
+                    },
+                    {
+                      "word": "ends ",
+                      "start": 7.3746552734375,
+                      "end": 7.485
+                    },
+                    {
+                      "word": "in ",
+                      "start": 7.485,
+                      "end": 7.735
+                    },
+                    {
+                      "word": "March ",
+                      "start": 7.735,
+                      "end": 7.9746552734375
+                    },
+                    {
+                      "word": "twenty ",
+                      "start": 7.9746552734375,
+                      "end": 8.2453447265625
+                    },
+                    {
+                      "word": "twenty ",
+                      "start": 8.2453447265625,
+                      "end": 8.716034423828125
+                    },
+                    {
+                      "word": "seven. ",
+                      "start": 8.716034423828125,
+                      "end": 8.725375
+                    },
+                    {
+                      "word": "Was ",
+                      "start": 8.7650302734375,
+                      "end": 8.94520263671875
+                    },
+                    {
+                      "word": "solar ",
+                      "start": 8.94520263671875,
+                      "end": 9.246064697265625
+                    },
+                    {
+                      "word": "still ",
+                      "start": 9.246064697265625,
+                      "end": 9.456409423828125
+                    },
+                    {
+                      "word": "something ",
+                      "start": 9.456409423828125,
+                      "end": 9.726237060546875
+                    },
+                    {
+                      "word": "you ",
+                      "start": 9.726237060546875,
+                      "end": 9.815892333984374
+                    },
+                    {
+                      "word": "were ",
+                      "start": 9.815892333984374,
+                      "end": 9.936581787109375
+                    },
+                    {
+                      "word": "weighing ",
+                      "start": 9.936581787109375,
+                      "end": 10.186581787109375
+                    },
+                    {
+                      "word": "up?",
+                      "start": 10.186581787109375,
+                      "end": 10.4469267578125
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 0
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "I'm interested. ",
+                  "words": [
+                    {
+                      "word": "I'm ",
+                      "start": 12.112,
+                      "end": 12.512
+                    },
+                    {
+                      "word": "interested. ",
+                      "start": 12.512,
+                      "end": 12.912001
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah nice ",
+                  "words": [
+                    {
+                      "word": "Yeah ",
+                      "start": 14.5323447265625,
+                      "end": 14.80217236328125
+                    },
+                    {
+                      "word": "nice ",
+                      "start": 14.80217236328125,
+                      "end": 15.1823447265625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 1
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Let's book a meeting on a Saturday on a house. Check the roof, whatever y'all need to do on the I'm free on Sunday, one PM. ",
+                  "words": [
+                    {
+                      "word": "Let's ",
+                      "start": 13.952,
+                      "end": 14.752
+                    },
+                    {
+                      "word": "book ",
+                      "start": 14.912,
+                      "end": 15.151999
+                    },
+                    {
+                      "word": "a ",
+                      "start": 15.151999,
+                      "end": 15.392000000000001
+                    },
+                    {
+                      "word": "meeting ",
+                      "start": 15.392000000000001,
+                      "end": 15.792
+                    },
+                    {
+                      "word": "on ",
+                      "start": 15.792,
+                      "end": 16.032
+                    },
+                    {
+                      "word": "a ",
+                      "start": 16.032,
+                      "end": 16.192
+                    },
+                    {
+                      "word": "Saturday ",
+                      "start": 16.192,
+                      "end": 16.832
+                    },
+                    {
+                      "word": "on ",
+                      "start": 16.832,
+                      "end": 17.152
+                    },
+                    {
+                      "word": "a ",
+                      "start": 17.152,
+                      "end": 17.312
+                    },
+                    {
+                      "word": "house. ",
+                      "start": 17.312,
+                      "end": 17.631999
+                    },
+                    {
+                      "word": "Check ",
+                      "start": 17.732,
+                      "end": 18.051999000000002
+                    },
+                    {
+                      "word": "the ",
+                      "start": 18.051999000000002,
+                      "end": 18.291999
+                    },
+                    {
+                      "word": "roof, ",
+                      "start": 18.291999,
+                      "end": 18.771998
+                    },
+                    {
+                      "word": "whatever ",
+                      "start": 18.771998,
+                      "end": 19.092
+                    },
+                    {
+                      "word": "y'all ",
+                      "start": 19.092,
+                      "end": 19.332
+                    },
+                    {
+                      "word": "need ",
+                      "start": 19.332,
+                      "end": 19.492
+                    },
+                    {
+                      "word": "to ",
+                      "start": 19.492,
+                      "end": 19.652
+                    },
+                    {
+                      "word": "do ",
+                      "start": 19.652,
+                      "end": 19.732
+                    },
+                    {
+                      "word": "on ",
+                      "start": 19.732,
+                      "end": 19.892
+                    },
+                    {
+                      "word": "the ",
+                      "start": 19.892,
+                      "end": 19.972
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 20.432000000000002,
+                      "end": 21.152
+                    },
+                    {
+                      "word": "free ",
+                      "start": 21.152,
+                      "end": 21.392001
+                    },
+                    {
+                      "word": "on ",
+                      "start": 21.392001,
+                      "end": 21.632
+                    },
+                    {
+                      "word": "Sunday, ",
+                      "start": 21.632,
+                      "end": 22.112000000000002
+                    },
+                    {
+                      "word": "one ",
+                      "start": 22.112000000000002,
+                      "end": 22.272000000000002
+                    },
+                    {
+                      "word": "PM. ",
+                      "start": 22.272000000000002,
+                      "end": 22.512
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Come along. Bring the team. ",
+                  "words": [
+                    {
+                      "word": "Come ",
+                      "start": 23.842,
+                      "end": 24.162
+                    },
+                    {
+                      "word": "along. ",
+                      "start": 24.162,
+                      "end": 24.642001
+                    },
+                    {
+                      "word": "Bring ",
+                      "start": 24.642001,
+                      "end": 25.042
+                    },
+                    {
+                      "word": "the ",
+                      "start": 25.042,
+                      "end": 25.122
+                    },
+                    {
+                      "word": "team. ",
+                      "start": 25.122,
+                      "end": 25.362000000000002
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, Sunday at one PM works — we’ll get a team member out to the house to check the roof and run through it properly. Send me the address and I’ll sort it.",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 27.687620361328126,
+                      "end": 28.370378173828126
+                    },
+                    {
+                      "word": "Sunday ",
+                      "start": 28.370378173828126,
+                      "end": 28.764085205078125
+                    },
+                    {
+                      "word": "at ",
+                      "start": 28.764085205078125,
+                      "end": 28.87970556640625
+                    },
+                    {
+                      "word": "one ",
+                      "start": 28.87970556640625,
+                      "end": 29.0650966796875
+                    },
+                    {
+                      "word": "PM ",
+                      "start": 29.0650966796875,
+                      "end": 29.366108154296874
+                    },
+                    {
+                      "word": "works ",
+                      "start": 29.366108154296874,
+                      "end": 29.793703857421875
+                    },
+                    {
+                      "word": "— ",
+                      "start": 29.793703857421875,
+                      "end": 30.24522119140625
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 30.24522119140625,
+                      "end": 30.38376611328125
+                    },
+                    {
+                      "word": "get ",
+                      "start": 30.38376611328125,
+                      "end": 30.441576416015625
+                    },
+                    {
+                      "word": "a ",
+                      "start": 30.441576416015625,
+                      "end": 30.64989208984375
+                    },
+                    {
+                      "word": "team ",
+                      "start": 30.64989208984375,
+                      "end": 30.950903564453125
+                    },
+                    {
+                      "word": "member ",
+                      "start": 30.950903564453125,
+                      "end": 31.08944873046875
+                    },
+                    {
+                      "word": "out ",
+                      "start": 31.08944873046875,
+                      "end": 31.17118017578125
+                    },
+                    {
+                      "word": "to ",
+                      "start": 31.17118017578125,
+                      "end": 31.27483984375
+                    },
+                    {
+                      "word": "the ",
+                      "start": 31.27483984375,
+                      "end": 31.48315576171875
+                    },
+                    {
+                      "word": "house ",
+                      "start": 31.48315576171875,
+                      "end": 31.58781201171875
+                    },
+                    {
+                      "word": "to ",
+                      "start": 31.58781201171875,
+                      "end": 31.807092041015625
+                    },
+                    {
+                      "word": "check ",
+                      "start": 31.807092041015625,
+                      "end": 31.911748291015623
+                    },
+                    {
+                      "word": "the ",
+                      "start": 31.911748291015623,
+                      "end": 32.14298876953125
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 32.14298876953125,
+                      "end": 32.27056982421875
+                    },
+                    {
+                      "word": "and ",
+                      "start": 32.27056982421875,
+                      "end": 32.43203955078125
+                    },
+                    {
+                      "word": "run ",
+                      "start": 32.43203955078125,
+                      "end": 32.65231616210937
+                    },
+                    {
+                      "word": "through ",
+                      "start": 32.65231616210937,
+                      "end": 32.72109033203125
+                    },
+                    {
+                      "word": "it ",
+                      "start": 32.72109033203125,
+                      "end": 33.543389892578126
+                    },
+                    {
+                      "word": "properly. ",
+                      "start": 33.53591674804687,
+                      "end": 33.53591674804687
+                    },
+                    {
+                      "word": "Send ",
+                      "start": 33.58176611328125,
+                      "end": 33.81400341796875
+                    },
+                    {
+                      "word": "me ",
+                      "start": 33.81400341796875,
+                      "end": 33.90669897460938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 33.90669897460938,
+                      "end": 34.010358642578126
+                    },
+                    {
+                      "word": "address ",
+                      "start": 34.010358642578126,
+                      "end": 34.322333984375
+                    },
+                    {
+                      "word": "and ",
+                      "start": 34.322333984375,
+                      "end": 34.42699047851563
+                    },
+                    {
+                      "word": "I’ll ",
+                      "start": 34.42699047851563,
+                      "end": 34.58945678710938
+                    },
+                    {
+                      "word": "sort ",
+                      "start": 34.58945678710938,
+                      "end": 34.91339306640625
+                    },
+                    {
+                      "word": "it.",
+                      "start": 34.91339306640625,
+                      "end": 35.295139404296876
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 6
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "You have the address on on your file anyways. Remember I signed up? ",
+                  "words": [
+                    {
+                      "word": "You ",
+                      "start": 36.072,
+                      "end": 36.392
+                    },
+                    {
+                      "word": "have ",
+                      "start": 36.392,
+                      "end": 36.552
+                    },
+                    {
+                      "word": "the ",
+                      "start": 36.552,
+                      "end": 36.712
+                    },
+                    {
+                      "word": "address ",
+                      "start": 36.712,
+                      "end": 37.032000000000004
+                    },
+                    {
+                      "word": "on ",
+                      "start": 37.032000000000004,
+                      "end": 37.192
+                    },
+                    {
+                      "word": "on ",
+                      "start": 37.192,
+                      "end": 37.432002
+                    },
+                    {
+                      "word": "your ",
+                      "start": 37.432002,
+                      "end": 37.672
+                    },
+                    {
+                      "word": "file ",
+                      "start": 37.672,
+                      "end": 37.832
+                    },
+                    {
+                      "word": "anyways. ",
+                      "start": 37.832,
+                      "end": 38.312
+                    },
+                    {
+                      "word": "Remember ",
+                      "start": 38.312,
+                      "end": 38.552
+                    },
+                    {
+                      "word": "I ",
+                      "start": 38.552,
+                      "end": 38.712
+                    },
+                    {
+                      "word": "signed ",
+                      "start": 38.712,
+                      "end": 38.872
+                    },
+                    {
+                      "word": "up? ",
+                      "start": 38.872,
+                      "end": 38.952
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, we should have it from your enquiry. I’ll get this passed over and we’ll send you a confirmation by email for Sunday at one PM.",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 40.73781176757812,
+                      "end": 41.13650244140625
+                    },
+                    {
+                      "word": "we ",
+                      "start": 41.13650244140625,
+                      "end": 41.29833642578125
+                    },
+                    {
+                      "word": "should ",
+                      "start": 41.29833642578125,
+                      "end": 41.534121337890625
+                    },
+                    {
+                      "word": "have ",
+                      "start": 41.534121337890625,
+                      "end": 41.684166259765625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 41.684166259765625,
+                      "end": 41.7838388671875
+                    },
+                    {
+                      "word": "from ",
+                      "start": 41.7838388671875,
+                      "end": 41.95746215820313
+                    },
+                    {
+                      "word": "your ",
+                      "start": 41.95746215820313,
+                      "end": 42.1568076171875
+                    },
+                    {
+                      "word": "enquiry. ",
+                      "start": 42.1568076171875,
+                      "end": 43.09030126953125
+                    },
+                    {
+                      "word": "I’ll ",
+                      "start": 43.10369189453125,
+                      "end": 43.315898193359374
+                    },
+                    {
+                      "word": "get ",
+                      "start": 43.315898193359374,
+                      "end": 43.44022119140625
+                    },
+                    {
+                      "word": "this ",
+                      "start": 43.44022119140625,
+                      "end": 43.63849462890625
+                    },
+                    {
+                      "word": "passed ",
+                      "start": 43.63849462890625,
+                      "end": 43.9621630859375
+                    },
+                    {
+                      "word": "over ",
+                      "start": 43.9621630859375,
+                      "end": 44.28583129882813
+                    },
+                    {
+                      "word": "and ",
+                      "start": 44.28583129882813,
+                      "end": 44.39836499023438
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 44.39836499023438,
+                      "end": 44.596638427734376
+                    },
+                    {
+                      "word": "send ",
+                      "start": 44.596638427734376,
+                      "end": 44.82063403320313
+                    },
+                    {
+                      "word": "you ",
+                      "start": 44.82063403320313,
+                      "end": 44.957818115234375
+                    },
+                    {
+                      "word": "a ",
+                      "start": 44.957818115234375,
+                      "end": 45.03284033203125
+                    },
+                    {
+                      "word": "confirmation ",
+                      "start": 45.03284033203125,
+                      "end": 45.67910522460937
+                    },
+                    {
+                      "word": "by ",
+                      "start": 45.67910522460937,
+                      "end": 45.866661376953125
+                    },
+                    {
+                      "word": "email ",
+                      "start": 45.866661376953125,
+                      "end": 46.20211889648437
+                    },
+                    {
+                      "word": "for ",
+                      "start": 46.20211889648437,
+                      "end": 46.36395288085937
+                    },
+                    {
+                      "word": "Sunday ",
+                      "start": 46.36395288085937,
+                      "end": 46.73692163085938
+                    },
+                    {
+                      "word": "at ",
+                      "start": 46.73692163085938,
+                      "end": 46.86124462890625
+                    },
+                    {
+                      "word": "one ",
+                      "start": 46.86124462890625,
+                      "end": 47.07345092773438
+                    },
+                    {
+                      "word": "PM.",
+                      "start": 47.07345092773438,
+                      "end": 47.856899658203126
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 7
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Perfect. Thank you. ",
+                  "words": [
+                    {
+                      "word": "Perfect. ",
+                      "start": 49.242,
+                      "end": 49.962
+                    },
+                    {
+                      "word": "Thank ",
+                      "start": 49.962,
+                      "end": 50.122
+                    },
+                    {
+                      "word": "you. ",
+                      "start": 50.122,
+                      "end": 50.282000000000004
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Bye. ",
+                  "words": [
+                    {
+                      "word": "Bye. ",
+                      "start": 50.912,
+                      "end": 51.312003
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "No worries, speak soon.",
+                  "words": [
+                    {
+                      "word": "No ",
+                      "start": 52.414300537109376,
+                      "end": 52.6265068359375
+                    },
+                    {
+                      "word": "worries, ",
+                      "start": 52.6265068359375,
+                      "end": 53.086287109375
+                    },
+                    {
+                      "word": "speak ",
+                      "start": 53.086287109375,
+                      "end": 53.38530517578125
+                    },
+                    {
+                      "word": "soon.",
+                      "start": 53.38530517578125,
+                      "end": 53.95761938476563
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 11
+                  }
+                },
+                {
+                  "role": "tool_call_invocation",
+                  "tool_call_id": "fe9c7709aaf4fe4c",
+                  "name": "end_call",
+                  "arguments": "{\"execution_message\":\"No worries, speak soon.\"}",
+                  "time_sec": 53.988,
+                  "type": "end_call"
+                }
+              ],
+              "recording_url": "https://dxc03zgurdly9.cloudfront.net/878aa569d74a8c9134ef003f5becc75230640f975529185368a1184dd9e6b998/recording.wav",
+              "recording_multi_channel_url": "https://dxc03zgurdly9.cloudfront.net/878aa569d74a8c9134ef003f5becc75230640f975529185368a1184dd9e6b998/recording_multichannel.wav",
+              "public_log_url": "https://dxc03zgurdly9.cloudfront.net/878aa569d74a8c9134ef003f5becc75230640f975529185368a1184dd9e6b998/public.log",
+              "disconnection_reason": "agent_hangup",
+              "latency": {
+                "llm": {
+                  "p50": 942,
+                  "p90": 1347.8999999999999,
+                  "p95": 1499.4499999999998,
+                  "p99": 1620.6899999999998,
+                  "min": 830,
+                  "max": 1651,
+                  "num": 8,
+                  "sum": 8456,
+                  "values": [
+                    1651,
+                    830,
+                    847,
+                    1001,
+                    883,
+                    1218,
+                    1149,
+                    877
+                  ]
+                },
+                "e2e": {
+                  "p50": 1629.49951171875,
+                  "p90": 2056.7000000000003,
+                  "p95": 2133.35,
+                  "p99": 2194.67,
+                  "min": 1052.9970703125,
+                  "max": 2210,
+                  "num": 4,
+                  "sum": 6521.99609375,
+                  "values": [
+                    1559.9990234375,
+                    2210,
+                    1699,
+                    1052.9970703125
+                  ]
+                },
+                "tts": {
+                  "p50": 289.5,
+                  "p90": 562.4,
+                  "p95": 684.1999999999998,
+                  "p99": 781.6399999999999,
+                  "min": 206,
+                  "max": 806,
+                  "num": 8,
+                  "sum": 2820,
+                  "values": [
+                    458,
+                    273,
+                    306,
+                    207,
+                    258,
+                    806,
+                    306,
+                    206
+                  ]
+                },
+                "asr": {
+                  "p50": 42.68750000000182,
+                  "p90": 85.37535999999963,
+                  "p95": 102.42462000000008,
+                  "p99": 1569.9099840000013,
+                  "min": 21.3125,
+                  "max": 2043.624499999998,
+                  "num": 45,
+                  "sum": 5006.378660000029,
+                  "values": [
+                    21.375299999999697,
+                    21.375599999999395,
+                    42.6875,
+                    21.375299999999697,
+                    42.68750000000182,
+                    21.37459999999919,
+                    42.6875,
+                    42.688099999999395,
+                    63.999000000003434,
+                    42.68680000000313,
+                    63.99960000000283,
+                    42.687400000002526,
+                    64.00000000000364,
+                    42.68800000000192,
+                    42.688500000000204,
+                    967.0005999999994,
+                    85.31260000000111,
+                    63.99850000000151,
+                    85.31130000000121,
+                    42.62410000000091,
+                    63.999400000000605,
+                    74.99920000000202,
+                    85.375,
+                    42.6877999999997,
+                    85.3755999999994,
+                    85.37590000000273,
+                    106.6867999999995,
+                    21.312760000000708,
+                    21.313099999999395,
+                    21.37510000000111,
+                    42.68790000000081,
+                    42.686799999995856,
+                    42.68710000000283,
+                    42.68739999999525,
+                    21.375200000002224,
+                    21.375499999994645,
+                    64.00080000000162,
+                    21.37600000000384,
+                    21.376400000001013,
+                    42.68789999999717,
+                    21.375700000004144,
+                    21.37600000000384,
+                    2043.624499999998,
+                    64.00050000000192,
+                    21.3125
+                  ]
+                }
+              },
+              "metadata": {
+                "firstName": "Yagyang Shah",
+                "person_name": "Yagyang Shah",
+                "address": "",
+                "deal_id": "30"
+              },
+              "call_cost": {
+                "product_costs": [
+                  {
+                    "product": "retell_voice_engine",
+                    "unit_price": 0.0916667,
+                    "cost": 4.95
+                  },
+                  {
+                    "product": "elevenlabs_tts_03_2026",
+                    "unit_price": 0.0666667,
+                    "cost": 3.6
+                  },
+                  {
+                    "product": "gpt_5_4",
+                    "unit_price": 0.1333333,
+                    "cost": 7.2
+                  },
+                  {
+                    "product": "background_voice_cancellation",
+                    "unit_price": 0.0083333,
+                    "cost": 0.45
+                  }
+                ],
+                "total_duration_seconds": 54,
+                "total_duration_unit_price": 0.3,
+                "combined_cost": 16.2
+              },
+              "call_analysis": {
+                "call_summary": "The agent contacted Yagyang to discuss the zero percent VAT offer on solar installations and scheduled a meeting for Sunday at 1 PM to inspect the roof. The user confirmed the appointment and mentioned the address should already be on file. The agent agreed to send a confirmation email for the meeting.",
+                "in_voicemail": false,
+                "user_sentiment": "Positive",
+                "call_successful": true,
+                "custom_analysis_data": {}
+              },
+              "data_storage_setting": "everything",
+              "opt_in_signed_url": false,
+              "llm_token_usage": {
+                "values": [
+                  2514,
+                  2549,
+                  2568,
+                  2572,
+                  2588,
+                  2594,
+                  2598,
+                  2657,
+                  2697,
+                  2699,
+                  2699,
+                  2704
+                ],
+                "average": 2619.9166666666665,
+                "num_requests": 12
+              },
+              "tool_calls": [
+                {
+                  "tool_call_id": "fe9c7709aaf4fe4c",
+                  "name": "end_call",
+                  "type": "end_call",
+                  "start_time_sec": 53.988
+                }
+              ],
+              "from_number": "+447418372871",
+              "to_number": "+447460184351",
+              "direction": "outbound"
+            },
+            "event_timestamp": 1776086706886
+          },
+          "webhookUrl": "https://ys18.app.n8n.cloud/webhook/retell-callback",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Inbound SMS Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalise Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Number": {
+      "main": [
+        [
+          {
+            "node": "Pipedrive Search Person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pipedrive Search Person": {
+      "main": [
+        [
+          {
+            "node": "Person Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Person Found": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown Sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Conversation History": {
+      "main": [
+        [
+          {
+            "node": "Build Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pipedrive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Deals": {
+      "main": [
+        [
+          {
+            "node": "Split Out Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Deals": {
+      "main": [
+        [
+          {
+            "node": "Format Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Phone": {
+      "main": [
+        [
+          {
+            "node": "Check Phone Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Phone Valid": {
+      "main": [
+        [
+          {
+            "node": "Batch Leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Invalid Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Send SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI GPT-5 Mini": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Conversation AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Analyse Call Transcript",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal": {
+      "main": [
+        [
+          {
+            "node": "Log to Tracking Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 30 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Batch Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Batch Leads": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 30 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Context": {
+      "main": [
+        [
+          {
+            "node": "Conversation AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Response": {
+      "main": [
+        [
+          {
+            "node": "Send Reply SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply SMS": {
+      "main": [
+        [
+          {
+            "node": "Log Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Conversation": {
+      "main": [
+        [
+          {
+            "node": "Log Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Outbound Message": {
+      "main": [
+        [
+          {
+            "node": "Check Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Status": {
+      "main": [
+        [
+          {
+            "node": "Update Deal Qualified",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Deal Not Interested",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Deal Stop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Continue Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Qualified": {
+      "main": [
+        [
+          {
+            "node": "Send Email to Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email to Company": {
+      "main": [
+        [
+          {
+            "node": "Log Qualified Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Not Interested": {
+      "main": [
+        [
+          {
+            "node": "Log Not Interested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Stop": {
+      "main": [
+        [
+          {
+            "node": "Log Stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Continue Conversation": {
+      "main": [
+        [
+          {
+            "node": "Log Continue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Check Business Hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Business Hours": {
+      "main": [
+        [
+          {
+            "node": "Get Contacted Deals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Outside Hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Contacted Deals": {
+      "main": [
+        [
+          {
+            "node": "Split Out Contacted Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Contacted Deals": {
+      "main": [
+        [
+          {
+            "node": "Check Recent Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Recent Activity": {
+      "main": [
+        [
+          {
+            "node": "Check Retry Count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Recent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retry Count": {
+      "main": [
+        [
+          {
+            "node": "Wait 10 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Move to Exhausted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 10 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Create Phone Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Phone Call": {
+      "main": [
+        [
+          {
+            "node": "Increment Call Attempts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Increment Call Attempts": {
+      "main": [
+        [
+          {
+            "node": "Log Call Tracking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 60 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Wait 10 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retell Callback Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Transcript": {
+      "main": [
+        [
+          {
+            "node": "Search a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyse Call Transcript": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Analyse Call Transcript",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Check Call Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Call Outcome": {
+      "main": [
+        [
+          {
+            "node": "Update Deal Qualified Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Deal Not Interested Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Deal Not Interested Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Deal Unclear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Qualified Call": {
+      "main": [
+        [
+          {
+            "node": "Send Qualified Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Call Error Retell",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Qualified Email": {
+      "main": [
+        [
+          {
+            "node": "Log Qualified Call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Call Error Retell",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Not Interested Call": {
+      "main": [
+        [
+          {
+            "node": "Log Not Interested Call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Call Error Retell",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Deal Unclear": {
+      "main": [
+        [
+          {
+            "node": "Log Unclear Call",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Call Error Retell",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Update Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Read Conversation History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search a person": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Analyse Call Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "e8e57982-73c3-4edb-b06e-cc6ba0cdd238",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "7ex1Qam7hdfJyPUQ",
+  "tags": []
+}

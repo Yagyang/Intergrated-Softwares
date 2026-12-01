@@ -1,0 +1,635 @@
+{
+  "name": "05 — Automated Monthly Client Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "22e8a9cb-d57d-425a-a119-ee1ebde487b9",
+      "name": "Monthly — 1st at 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "LOCATION_ID_REPLACE_ME"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "date",
+              "value": "={{ $now.minus({ days: 30 }).toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "54000e72-25d7-4de1-9f2a-5ef8ad5e85f4",
+      "name": "GHL - Opportunities (30d)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/act_AD_ACCOUNT_ID/insights",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "level",
+              "value": "campaign"
+            },
+            {
+              "name": "fields",
+              "value": "campaign_name,spend,impressions,clicks,ctr,cpc"
+            },
+            {
+              "name": "date_preset",
+              "value": "last_30d"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer META_ACCESS_TOKEN_REPLACE_ME"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fd0d0203-7b36-4ec3-b3f4-432a0d5d75f7",
+      "name": "Meta Ads - Campaign Insights",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://analyticsdata.googleapis.com/v1beta/properties/GA4_PROPERTY_ID:runReport",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GOOGLE_OAUTH_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"dateRanges\": [\n    {\n      \"startDate\": \"30daysAgo\",\n      \"endDate\": \"yesterday\"\n    }\n  ],\n  \"dimensions\": [\n    {\n      \"name\": \"sessionDefaultChannelGroup\"\n    }\n  ],\n  \"metrics\": [\n    {\n      \"name\": \"sessions\"\n    },\n    {\n      \"name\": \"conversions\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "ac757448-0c81-44a0-94a4-dd34cf0a7339",
+      "name": "GA4 - Run Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "8da4958c-0e39-42a9-ba1b-222d9661e12a",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        480,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything the report needs, computed once\nconst opps = $('GHL - Opportunities (30d)').first().json.opportunities || [];\nconst meta = $('Meta Ads - Campaign Insights').first().json.data || [];\nconst ga4  = $('GA4 - Run Report').first().json.rows || [];\n\nconst spend = meta.reduce((s, c) => s + parseFloat(c.spend || 0), 0);\nconst won = opps.filter(o => o.status === 'won');\nconst revenue = won.reduce((s, o) => s + Number(o.monetaryValue || 0), 0);\nconst sessions = ga4.reduce((s, r) => s + Number(r.metricValues?.[0]?.value || 0), 0);\n\nconst round = (n) => Math.round(n * 100) / 100;\n\nreturn [{ json: {\n  period: $now.minus({ months: 1 }).toFormat('LLLL yyyy'),\n  spend: round(spend),\n  leads: opps.length,\n  cpl: round(spend / Math.max(opps.length, 1)),\n  won: won.length,\n  cac: round(spend / Math.max(won.length, 1)),\n  revenue: round(revenue),\n  roas: round(revenue / Math.max(spend, 1)),\n  closeRate: round((won.length / Math.max(opps.length, 1)) * 100),\n  sessions,\n  byCampaign: meta.map(c => ({ name: c.campaign_name, spend: round(parseFloat(c.spend || 0)) })),\n} }];"
+      },
+      "id": "b231554a-0d83-4eed-af15-7c2e75d55016",
+      "name": "Calculate KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0.4,\n  \"max_tokens\": 700,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You write the executive summary of a monthly marketing report for a UK client. Three short paragraphs, British English, plain language, no jargon. What happened, what it means, the single priority for next month. Be honest about bad numbers.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Period: {{ $json.period }}\\nSpend: \\u00a3{{ $json.spend }}\\nLeads: {{ $json.leads }}\\nCPL: \\u00a3{{ $json.cpl }}\\nDeals won: {{ $json.won }}\\nRevenue: \\u00a3{{ $json.revenue }}\\nROAS: {{ $json.roas }}x\\nClose rate: {{ $json.closeRate }}%\\nSessions: {{ $json.sessions }}\\nBy campaign: {{ JSON.stringify($json.byCampaign) }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "620277a3-4638-49b0-ba18-6c8511476c89",
+      "name": "AI - Write Exec Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        544
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/drive/v3/files/GOOGLE_DOC_TEMPLATE_ID_REPLACE_ME/copy",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GOOGLE_OAUTH_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"name\": \"=CLIENT_NAME \\u2014 Performance Report \\u2014 {{ $('Calculate KPIs').item.json.period }}\",\n  \"parents\": [\n    \"GOOGLE_DRIVE_FOLDER_ID_REPLACE_ME\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "8f39897b-fbf7-4ccd-abe0-1f39a5a76ada",
+      "name": "Docs - Copy Report Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1152,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.googleapis.com/v1/documents/{{ $json.id }}:batchUpdate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GOOGLE_OAUTH_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"requests\": [\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{period}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"={{ $('Calculate KPIs').item.json.period }}\"\n      }\n    },\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{spend}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"=\\u00a3{{ $('Calculate KPIs').item.json.spend }}\"\n      }\n    },\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{leads}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"={{ $('Calculate KPIs').item.json.leads }}\"\n      }\n    },\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{cpl}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"=\\u00a3{{ $('Calculate KPIs').item.json.cpl }}\"\n      }\n    },\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{roas}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"={{ $('Calculate KPIs').item.json.roas }}x\"\n      }\n    },\n    {\n      \"replaceAllText\": {\n        \"containsText\": {\n          \"text\": \"{{summary}}\",\n          \"matchCase\": true\n        },\n        \"replaceText\": \"={{ $('AI - Write Exec Summary').item.json.choices[0].message.content }}\"\n      }\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "7cc53bc6-da41-4bed-a961-d865f21faf8f",
+      "name": "Docs - Fill Placeholders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Monthly KPIs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Period": "={{ $('Calculate KPIs').item.json.period }}",
+            "Spend": "={{ $('Calculate KPIs').item.json.spend }}",
+            "Leads": "={{ $('Calculate KPIs').item.json.leads }}",
+            "CPL": "={{ $('Calculate KPIs').item.json.cpl }}",
+            "Deals": "={{ $('Calculate KPIs').item.json.won }}",
+            "CAC": "={{ $('Calculate KPIs').item.json.cac }}",
+            "Revenue": "={{ $('Calculate KPIs').item.json.revenue }}",
+            "ROAS": "={{ $('Calculate KPIs').item.json.roas }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "302b30ad-18f6-4970-a9f5-e196e60d50d7",
+      "name": "Sheets - Append Monthly Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1152,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "CLIENT_EMAIL_REPLACE_ME",
+        "subject": "=Your {{ $('Calculate KPIs').item.json.period }} performance report",
+        "message": "=<p>Hi CLIENT_FIRST_NAME,</p>{{ $('AI - Write Exec Summary').item.json.choices[0].message.content }}<p>Full report: <a href=\"https://docs.google.com/document/d/{{ $('Docs - Copy Report Template').item.json.id }}/edit\">open</a></p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "bdac4de5-20f5-41d3-aa71-e8a810369cda",
+      "name": "Gmail - Send to Client",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1584,
+        368
+      ],
+      "webhookId": "8636e133-26a3-4293-8cbc-93d4ea2f8337"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#client-reporting",
+          "mode": "name"
+        },
+        "text": "=:bar_chart: *{{ $('Calculate KPIs').item.json.period }} report sent to CLIENT_NAME*\nSpend £{{ $('Calculate KPIs').item.json.spend }} | Leads {{ $('Calculate KPIs').item.json.leads }} | CPL £{{ $('Calculate KPIs').item.json.cpl }} | ROAS {{ $('Calculate KPIs').item.json.roas }}x",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "dc300283-19f9-42de-bb09-1bdfbd2d7f49",
+      "name": "Slack - Copy to AM",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1808,
+        368
+      ],
+      "webhookId": "170c6ffd-69c8-4b1e-9a25-1a4d9dbee31d"
+    },
+    {
+      "parameters": {
+        "content": "## 05 — Monthly Client Report\n\nThree sources merged, KPIs computed in one Code node, AI writes the summary, Google Doc built from a template, emailed out.\n\n**Pinned:** all three data sources + the AI node — so you can run this end-to-end with no credentials attached and watch a real report get built.\n\nSchedule is set to the 1st at 07:00.",
+        "height": 360,
+        "width": 540,
+        "color": 4
+      },
+      "id": "9dd17871-c6a0-470b-8be4-0bcedc7058f5",
+      "name": "Sticky Note d69d",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "pinData": {
+    "GHL - Opportunities (30d)": [
+      {
+        "json": {
+          "opportunities": [
+            {
+              "id": "opp_1",
+              "name": "Northgate Dental",
+              "status": "won",
+              "monetaryValue": 3400,
+              "source": "Invisalign - Leicester - Broad"
+            },
+            {
+              "id": "opp_2",
+              "name": "Bright Path",
+              "status": "won",
+              "monetaryValue": 2100,
+              "source": "Invisalign - Leicester - Broad"
+            },
+            {
+              "id": "opp_3",
+              "name": "Acme Logistics",
+              "status": "open",
+              "monetaryValue": 7500,
+              "source": "Whitening - Retargeting"
+            },
+            {
+              "id": "opp_4",
+              "name": "Bell Autos",
+              "status": "lost",
+              "monetaryValue": 1800,
+              "source": "Whitening - Retargeting"
+            },
+            {
+              "id": "opp_5",
+              "name": "Vertex Fitness",
+              "status": "open",
+              "monetaryValue": 2400,
+              "source": "Invisalign - Leicester - Broad"
+            }
+          ]
+        }
+      }
+    ],
+    "Meta Ads - Campaign Insights": [
+      {
+        "json": {
+          "data": [
+            {
+              "campaign_name": "Invisalign - Leicester - Broad",
+              "spend": "742.15",
+              "impressions": "48210",
+              "clicks": "1204",
+              "ctr": "2.49",
+              "cpc": "0.61"
+            },
+            {
+              "campaign_name": "Whitening - Retargeting",
+              "spend": "318.40",
+              "impressions": "19880",
+              "clicks": "702",
+              "ctr": "3.53",
+              "cpc": "0.45"
+            }
+          ]
+        }
+      }
+    ],
+    "GA4 - Run Report": [
+      {
+        "json": {
+          "rows": [
+            {
+              "dimensionValues": [
+                {
+                  "value": "Paid Social"
+                }
+              ],
+              "metricValues": [
+                {
+                  "value": "3122"
+                },
+                {
+                  "value": "88"
+                }
+              ]
+            },
+            {
+              "dimensionValues": [
+                {
+                  "value": "Organic Search"
+                }
+              ],
+              "metricValues": [
+                {
+                  "value": "1904"
+                },
+                {
+                  "value": "41"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "AI - Write Exec Summary": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "Spend held steady at just over £1,060 while lead volume rose 18%, pulling cost per lead down to £212. Two deals closed for a combined £5,500.\n\nThe Invisalign campaign is carrying the account — it produced both wins at roughly half the cost per lead of retargeting. Retargeting is not currently paying for itself.\n\nNext month the priority is shifting budget out of retargeting and into a second Invisalign creative angle before the audience fatigues."
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Monthly — 1st at 07:00": {
+      "main": [
+        [
+          {
+            "node": "GHL - Opportunities (30d)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Meta Ads - Campaign Insights",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GA4 - Run Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Opportunities (30d)": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Ads - Campaign Insights": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GA4 - Run Report": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Calculate KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate KPIs": {
+      "main": [
+        [
+          {
+            "node": "AI - Write Exec Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Write Exec Summary": {
+      "main": [
+        [
+          {
+            "node": "Docs - Copy Report Template",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Sheets - Append Monthly Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Docs - Copy Report Template": {
+      "main": [
+        [
+          {
+            "node": "Docs - Fill Placeholders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Docs - Fill Placeholders": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Send to Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Send to Client": {
+      "main": [
+        [
+          {
+            "node": "Slack - Copy to AM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "af113d72-9120-401c-a232-4f2c6b35ba72",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "99r2muQTHL86enjw",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:58.744Z",
+      "createdAt": "2026-09-02T14:24:58.744Z",
+      "id": "PAovZcvqnwoaJsvo",
+      "name": "Reporting"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

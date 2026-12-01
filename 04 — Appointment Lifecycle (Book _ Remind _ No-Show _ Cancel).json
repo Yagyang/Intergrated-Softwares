@@ -1,0 +1,745 @@
+{
+  "name": "04 — Appointment Lifecycle (Book / Remind / No-Show / Cancel)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-appointments",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d7e0f119-e19a-4992-a92c-958b4eff8deb",
+      "name": "GHL Appointment Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        512
+      ],
+      "webhookId": "84042801-d826-4d2c-8b22-8f980c34216d"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "e0faa296-a7c4-4939-8e8c-0de8fd362581",
+      "name": "Ack GHL",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "1788ff2a-1391-454c-b262-00f9ae153317",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "AppointmentCreate"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Booked"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "3b4acf8b-1c36-4eea-bec6-9c7871bdec70",
+                    "leftValue": "={{ $json.body.appointment.appointmentStatus }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "noshow"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "No-show"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "952d8613-7ac9-429c-be31-56b471c24387",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "AppointmentDelete"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Cancelled"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "4bf84ccc-6916-4b85-8d1d-d6940a6a0f54",
+      "name": "Route by Appointment Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        464,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.zoom.us/v2/users/me/meetings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer ZOOM_TOKEN_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"topic\": \"=Discovery call \\u2014 {{ $json.body.contact.name }}\",\n  \"type\": 2,\n  \"start_time\": \"={{ $json.body.appointment.startTime }}\",\n  \"duration\": 30,\n  \"timezone\": \"Europe/London\",\n  \"settings\": {\n    \"join_before_host\": true,\n    \"waiting_room\": false\n  }\n}",
+        "options": {}
+      },
+      "id": "dacca24a-7801-4c0a-8a7e-730655ae7f53",
+      "name": "Zoom - Create Meeting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        240
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "mode": "list",
+          "value": "CALENDAR_ID_REPLACE_ME"
+        },
+        "start": "={{ $('GHL Appointment Events').item.json.body.appointment.startTime }}",
+        "end": "={{ $('GHL Appointment Events').item.json.body.appointment.endTime }}",
+        "additionalFields": {
+          "attendees": [
+            "={{ $('GHL Appointment Events').item.json.body.contact.email }}"
+          ],
+          "description": "=Zoom: {{ $json.join_url }}\nGHL contact: {{ $('GHL Appointment Events').item.json.body.contact.id }}",
+          "sendUpdates": "all",
+          "summary": "=Discovery call — {{ $('GHL Appointment Events').item.json.body.contact.name }}"
+        }
+      },
+      "id": "c06b87aa-ed04-4111-b223-84dac5a74ace",
+      "name": "Google Calendar - Create Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        944,
+        240
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "2S3erHLAQ3dhPpKH",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('GHL Appointment Events').item.json.body.contact.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": [\n    {\n      \"key\": \"zoom_join_url\",\n      \"field_value\": \"={{ $('Zoom - Create Meeting').item.json.join_url }}\"\n    },\n    {\n      \"key\": \"gcal_event_id\",\n      \"field_value\": \"={{ $json.id }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "0ccf53f8-ee84-4ef5-8e81-722674a8ab30",
+      "name": "GHL - Write Zoom Link Back",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1168,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('GHL Appointment Events').item.json.body.contact.id }}\",\n  \"message\": \"=Booked in for {{ DateTime.fromISO($('GHL Appointment Events').item.json.body.appointment.startTime).toFormat('ccc d LLL \\\\'at\\\\' HH:mm') }}. Zoom: {{ $('Zoom - Create Meeting').item.json.join_url }} \\u2014 reply RESCHEDULE to move it.\"\n}",
+        "options": {}
+      },
+      "id": "84e46f46-4d19-4f24-90b3-4cd06ba82eb2",
+      "name": "GHL - Confirmation SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1392,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 23,
+        "unit": "hours"
+      },
+      "id": "d2669321-ddda-45c2-b7a4-c10c351580cd",
+      "name": "Wait — 24h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        240
+      ],
+      "webhookId": "2195b743-7dcf-4f5d-8055-8b6c279acf65"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('GHL Appointment Events').item.json.body.contact.id }}\",\n  \"message\": \"=Quick reminder \\u2014 we're speaking tomorrow at {{ DateTime.fromISO($('GHL Appointment Events').item.json.body.appointment.startTime).toFormat('HH:mm') }}. Zoom: {{ $('Zoom - Create Meeting').item.json.join_url }}\"\n}",
+        "options": {}
+      },
+      "id": "e8238802-50d6-4230-82e2-d54ff47c8c35",
+      "name": "GHL - 24h Reminder SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 22,
+        "unit": "hours"
+      },
+      "id": "dd098a8c-ed77-41a7-ae03-e6dcf4c2027e",
+      "name": "Wait — 1h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2048,
+        240
+      ],
+      "webhookId": "53647910-9a06-4ae8-84a4-5f256c7445ad"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('GHL Appointment Events').item.json.body.contact.id }}\",\n  \"message\": \"=Starting in an hour. Join here when you're ready: {{ $('Zoom - Create Meeting').item.json.join_url }}\"\n}",
+        "options": {}
+      },
+      "id": "de4d142a-ba27-4e8f-af2e-63a5297fbca1",
+      "name": "GHL - 1h Reminder SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2272,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $json.body.contact.id }}\",\n  \"message\": \"Looks like we missed each other. No stress \\u2014 here's my diary again: BOOKING_LINK_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "faee2b94-279c-47ca-b7b3-d10071e9d73e",
+      "name": "GHL - No-Show Recovery SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('GHL Appointment Events').item.json.body.contact.id }}/tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"=Call no-show: {{ $('GHL Appointment Events').item.json.body.contact.name }}\",\n  \"body\": \"Recovery SMS sent automatically.\",\n  \"dueDate\": \"={{ $now.plus({ hours: 3 }).toISO() }}\",\n  \"completed\": false,\n  \"assignedTo\": \"USER_ID_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "55c7db4d-ec49-4b36-864d-b3303a1a7657",
+      "name": "GHL - Create Follow-up Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        944,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#sales-ops",
+          "mode": "name"
+        },
+        "text": "=:ghost: No-show: {{ $('GHL Appointment Events').item.json.body.contact.name }} ({{ $('GHL Appointment Events').item.json.body.contact.phone }}) — recovery SMS sent, task created.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "efdf016f-dfda-435f-83cb-a55436608e51",
+      "name": "Slack - No-Show Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        544
+      ],
+      "webhookId": "e19f9af0-8b39-4227-bc5e-be869b664d18",
+      "credentials": {
+        "slackApi": {
+          "id": "T5ISpk2b5a5bf3sw",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://services.leadconnectorhq.com/opportunities/{{ $json.body.appointment.opportunityId }}/status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"status\": \"abandoned\"\n}",
+        "options": {}
+      },
+      "id": "2d297bf6-2cbd-439c-a826-a95a120a445a",
+      "name": "GHL - Move Opportunity to Lost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "mode": "list",
+          "value": "CALENDAR_ID_REPLACE_ME"
+        },
+        "eventId": "={{ $('GHL Appointment Events').item.json.body.appointment.gcalEventId }}",
+        "options": {}
+      },
+      "id": "a70b4388-24a5-4323-9577-9b8ba772fccb",
+      "name": "Google Calendar - Delete Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        944,
+        800
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "2S3erHLAQ3dhPpKH",
+          "name": "Google Calendar account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "GHL Appointment Events": [
+      {
+        "json": {
+          "body": {
+            "type": "AppointmentCreate",
+            "appointment": {
+              "id": "appt_demo_301",
+              "startTime": "2026-09-09T10:00:00+01:00",
+              "endTime": "2026-09-09T10:30:00+01:00",
+              "appointmentStatus": "confirmed",
+              "opportunityId": "opp_demo_77",
+              "gcalEventId": "gcal_demo_991"
+            },
+            "contact": {
+              "id": "cnt_demo_301",
+              "name": "Sara Ahmed",
+              "email": "sara@brightpath.co.uk",
+              "phone": "+447700900222",
+              "source": "Google Search"
+            }
+          }
+        }
+      }
+    ],
+    "Zoom - Create Meeting": [
+      {
+        "json": {
+          "id": 8412290011,
+          "join_url": "https://zoom.us/j/8412290011"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "GHL Appointment Events": {
+      "main": [
+        [
+          {
+            "node": "Ack GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack GHL": {
+      "main": [
+        [
+          {
+            "node": "Route by Appointment Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Appointment Event": {
+      "main": [
+        [
+          {
+            "node": "Zoom - Create Meeting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - No-Show Recovery SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Move Opportunity to Lost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zoom - Create Meeting": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Create Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Create Event": {
+      "main": [
+        [
+          {
+            "node": "GHL - Write Zoom Link Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Write Zoom Link Back": {
+      "main": [
+        [
+          {
+            "node": "GHL - Confirmation SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Confirmation SMS": {
+      "main": [
+        [
+          {
+            "node": "Wait — 24h Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait — 24h Before": {
+      "main": [
+        [
+          {
+            "node": "GHL - 24h Reminder SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - 24h Reminder SMS": {
+      "main": [
+        [
+          {
+            "node": "Wait — 1h Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait — 1h Before": {
+      "main": [
+        [
+          {
+            "node": "GHL - 1h Reminder SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - No-Show Recovery SMS": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create Follow-up Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Create Follow-up Task": {
+      "main": [
+        [
+          {
+            "node": "Slack - No-Show Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Move Opportunity to Lost": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Delete Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "b035e2e0-681b-42e8-a7b1-ec271a43d695",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "mUgVJW09K5oFOrmn",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:44.302Z",
+      "createdAt": "2026-09-02T14:24:44.302Z",
+      "id": "lLkGSmWeIFfxKmC0",
+      "name": "Scheduling"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

@@ -1,0 +1,983 @@
+{
+  "name": "Sheriff Sale Lists — Monitor, Extract, Push to FUB",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                2
+              ],
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "576e2011-687f-4d76-9f52-790d47d800d8",
+      "name": "Tuesdays 7am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        336,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "counties",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "42e80570-7304-4661-a77b-afa97d40a94a",
+      "name": "Read the county list",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        560,
+        1152
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "9ed99a64-120a-4e8a-aa91-baab1a05f4ae",
+      "name": "One county at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        784,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.source_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 45000
+        }
+      },
+      "id": "9181b9a5-a113-4d7f-8a4e-f7088a151288",
+      "name": "Fetch the county page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1008,
+        1088
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Find this week's document. The URL changes every week, so it is located\n// rather than stored, and the page is read as text so no browser is needed.\n\nconst cfg  = $('One county at a time').item.json;\nconst html = String($json.data || $json.body || '');\n\nconst base = new URL(cfg.source_url);\nconst abs = href => { try { return new URL(href, base).href; } catch (e) { return null; } };\n\n// every link on the page, with the words around it\nconst links = [];\nconst re = /<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)<\\/a>/gi;\nlet m;\nwhile ((m = re.exec(html)) !== null) {\n  const url = abs(m[1]);\n  if (!url) continue;\n  links.push({ url, text: m[2].replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim() });\n}\n\nconst pattern = String(cfg.link_pattern || 'sale').toLowerCase();\nconst wanted = links.filter(l =>\n  l.url.toLowerCase().includes(pattern) ||\n  l.text.toLowerCase().includes(pattern));\n\nconst pdfs = wanted.filter(l => l.url.toLowerCase().split('?')[0].endsWith('.pdf'));\n\n// Counties that publish a table instead of a PDF are handled, not skipped.\nif (!pdfs.length) {\n  const hasTable = /<table[\\s\\S]*?<\\/table>/i.test(html);\n  return [{ json: {\n    ...cfg,\n    found: hasTable,\n    source_type: 'html',\n    document_url: cfg.source_url,\n    html,\n    note: hasTable\n      ? 'no PDF on the page, reading the HTML table instead'\n      : 'no PDF link and no table found, needs a look'\n  }}];\n}\n\n// newest first where the filename carries a date, otherwise first match\nconst dated = pdfs.map(p => {\n  const d = (p.url.match(/(20\\d{2})[-_]?(\\d{2})[-_]?(\\d{2})/) || []).slice(1).join('');\n  return { ...p, key: d || '0' };\n}).sort((a, b) => b.key.localeCompare(a.key));\n\nconst pick = dated[0];\n\nreturn [{ json: {\n  ...cfg,\n  found: true,\n  source_type: 'pdf',\n  document_url: pick.url,\n  link_text: pick.text,\n  unchanged: String(cfg.last_seen_url || '') === pick.url,\n  candidates: pdfs.length\n}}];"
+      },
+      "id": "d1438585-3972-4614-a585-c46f76251ec3",
+      "name": "Find this week's document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f1",
+              "leftValue": "={{ $json.found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "f2",
+              "leftValue": "={{ $json.unchanged }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3259188b-45c0-4460-b92e-d46ee3277c72",
+      "name": "Anything new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1456,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.document_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 90000
+        }
+      },
+      "id": "c8a0a999-27c4-4bf7-92a1-3de5eb1732d5",
+      "name": "Download the PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        944
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "8afa2f79-3cce-424c-a305-9d1ce2523515",
+      "name": "PDF to text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        1904,
+        864
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rule-based extraction first. Case numbers, addresses and dollar amounts\n// have shapes, and a regex that matches is cheaper, faster and more\n// repeatable than asking a model every week.\n//\n// Whatever this cannot parse confidently goes to the AI pass below.\n\nconst cfg  = $('Find this week\\'s document').item.json;\nconst text = String($json.text || '');\n\nconst lines = text.split(/\\r?\\n/).map(l => l.replace(/\\s+/g, ' ').trim()).filter(Boolean);\n\nconst RX = {\n  case:   /\\b([A-Z]{1,4}[-\\s]?\\d{2,6}[-\\s]?\\d{2,6})\\b/,\n  zip:    /\\b(\\d{5})(?:-\\d{4})?\\b/,\n  money:  /\\$\\s?([\\d,]+\\.?\\d{0,2})/,\n  lot:    /lot\\s*:?\\s*([\\w-]+)/i,\n  block:  /block\\s*:?\\s*([\\w-]+)/i,\n  status: /\\b(adjourned|cancelled|canceled|postponed|sold|redeemed|stayed|bankruptcy)\\b/i,\n  street: /\\b\\d+[A-Z]?\\s+[A-Z0-9][\\w.'-]*(?:\\s+[\\w.'-]+){0,4}\\s+(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|ter|terrace|way|cir|circle|hwy|highway|pkwy|parkway)\\b/i,\n  vs:     /\\b(?:vs?\\.?|versus|v\\.)\\b/i\n};\n\n// listings usually start at a case number\nconst starts = [];\nlines.forEach((l, i) => { if (RX.case.test(l)) starts.push(i); });\n\nconst blocks = starts.map((s, i) => lines.slice(s, starts[i + 1] || lines.length).join(' '));\n\nconst parsed = [], unsure = [];\n\nfor (const b of blocks) {\n  const caseNo = (b.match(RX.case) || [])[1] || '';\n  const zip    = (b.match(RX.zip) || [])[1] || '';\n  const addr   = (b.match(RX.street) || [])[0] || '';\n  const status = ((b.match(RX.status) || [])[1] || 'scheduled').toLowerCase();\n  const lot    = (b.match(RX.lot) || [])[1] || '';\n  const block  = (b.match(RX.block) || [])[1] || '';\n  const judg   = (b.match(RX.money) || [])[1] || '';\n\n  // plaintiff vs defendant\n  let plaintiff = '', defendant = '';\n  const vs = b.split(RX.vs);\n  if (vs.length >= 2) {\n    plaintiff = vs[0].replace(RX.case, '').trim().slice(0, 120);\n    defendant = vs[1].trim().slice(0, 120);\n  }\n\n  const row = {\n    county: cfg.county,\n    case_number: caseNo,\n    address: addr,\n    zip,\n    lot, block,\n    plaintiff, defendant,\n    judgment: judg,\n    sale_status: status.replace('canceled', 'cancelled'),\n    source_url: cfg.document_url,\n    raw: b.slice(0, 1200)\n  };\n\n  // a listing with no case number or no address is not usable as a lead\n  if (caseNo && addr) parsed.push(row); else unsure.push(row);\n}\n\nconsole.log(JSON.stringify({ county: cfg.county, blocks: blocks.length, parsed: parsed.length, unsure: unsure.length }));\n\nreturn [{ json: { ...cfg, parsed, unsure, block_count: blocks.length } }];"
+      },
+      "id": "b68c5730-c2a0-45bb-b349-85adfebc286c",
+      "name": "Parse the listings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "u1",
+              "leftValue": "={{ $json.unsure.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "31205a2c-5f74-47fb-9910-70ae81b8448a",
+      "name": "Anything the rules missed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2352,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You read blocks of text from a county sheriff sale list and return structured data. You never guess. If a field is not clearly present, return an empty string for it.\n\nReturn JSON only:\n{\"listings\":[{\"case_number\":\"\",\"address\":\"\",\"city\":\"\",\"zip\":\"\",\"lot\":\"\",\"block\":\"\",\"defendant\":\"\",\"plaintiff\":\"\",\"attorney\":\"\",\"sale_status\":\"\",\"confidence\":0.0}]}\n\nsale_status is one of: scheduled, adjourned, cancelled, sold, redeemed, stayed.\nconfidence is how sure you are the address and case number are right.",
+              "role": "system"
+            },
+            {
+              "content": "={{ JSON.stringify($json.unsure.map(u => u.raw)) }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "3e10459f-4a30-4331-a66f-57c1987e7cf6",
+      "name": "AI reads the leftovers",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        2576,
+        752
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge the rule output with anything the model recovered, then keep only\n// what is good enough to become a lead.\n\nconst base = $('Parse the listings').item.json;\nlet recovered = [];\n\ntry {\n  const c = $json.message && $json.message.content;\n  if (c && c.listings) {\n    recovered = c.listings\n      .filter(l => l.case_number && l.address && Number(l.confidence) >= 0.7)\n      .map(l => ({\n        county: base.county,\n        case_number: l.case_number,\n        address: l.address,\n        city: l.city || '',\n        zip: l.zip || '',\n        lot: l.lot || '',\n        block: l.block || '',\n        plaintiff: l.plaintiff || '',\n        defendant: l.defendant || '',\n        attorney: l.attorney || '',\n        sale_status: (l.sale_status || 'scheduled').toLowerCase(),\n        source_url: base.document_url,\n        via: 'ai'\n      }));\n  }\n} catch (e) { /* model unavailable, the rule output still stands */ }\n\nconst all = [...base.parsed.map(p => ({ ...p, via: 'rules' })), ...recovered];\n\n// dedupe within this one document, since adjournments often repeat a case\nconst seen = new Set();\nconst listings = [];\nfor (const l of all) {\n  const k = (l.county + '|' + l.case_number).toLowerCase().replace(/[^a-z0-9|]/g, '');\n  if (seen.has(k)) continue;\n  seen.add(k);\n  listings.push({ ...l, dedupe_key: k });\n}\n\nconst unreadable = base.unsure.length - recovered.length;\n\nreturn [{ json: {\n  ...base,\n  listings,\n  counts: {\n    blocks: base.block_count,\n    by_rules: base.parsed.length,\n    by_ai: recovered.length,\n    unreadable\n  }\n}}];"
+      },
+      "id": "d6a8fed4-a394-4e2e-ac38-6db24741f991",
+      "name": "Merge and dedupe the document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2928,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "seen_cases",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "32a63832-bc95-4931-a732-369d50385bee",
+      "name": "Read cases already sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3152,
+        816
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The same case appears week after week, usually with a changed status.\n// New cases become leads. Cases we have already sent become status updates,\n// never a second lead.\n\nconst doc  = $('Merge and dedupe the document').item.json;\nconst seen = $input.all().map(i => i.json).filter(r => r && r.dedupe_key);\n\nconst known = new Map(seen.map(r => [String(r.dedupe_key).toLowerCase(), r]));\n\nconst fresh = [], updated = [], unchanged = [];\n\nfor (const l of doc.listings) {\n  const prior = known.get(l.dedupe_key);\n  if (!prior) { fresh.push(l); continue; }\n  if (String(prior.sale_status).toLowerCase() !== l.sale_status) {\n    updated.push({ ...l, was: prior.sale_status, fub_id: prior.fub_id || '' });\n  } else {\n    unchanged.push(l);\n  }\n}\n\nconsole.log(JSON.stringify({ county: doc.county, fresh: fresh.length, updated: updated.length, unchanged: unchanged.length }));\n\nreturn [{ json: { ...doc, fresh, updated, unchanged } }];"
+      },
+      "id": "e1a9b800-50a2-45aa-98fa-2f1cb27a3012",
+      "name": "New, changed, or seen before",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3376,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return ($json.fresh || []).map(json => ({ json }));"
+      },
+      "id": "eb61f79e-9caf-4c2a-8d69-4b6ebe694dfb",
+      "name": "One lead per row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.followupboss.com/v1/events",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"source\": \"Sheriff Sale List\",\n  \"system\": \"n8n\",\n  \"type\": \"Property Inquiry\",\n  \"person\": {\n    \"firstName\": {{ JSON.stringify(($json.defendant || 'Unknown').split(' ')[0]) }},\n    \"lastName\": {{ JSON.stringify(($json.defendant || 'Owner').split(' ').slice(1).join(' ') || 'Owner') }},\n    \"tags\": [\"sheriff-sale\", {{ JSON.stringify($json.county) }}, {{ JSON.stringify($json.sale_status) }}]\n  },\n  \"property\": {\n    \"street\": {{ JSON.stringify($json.address) }},\n    \"city\": {{ JSON.stringify($json.city || '') }},\n    \"code\": {{ JSON.stringify($json.zip) }}\n  },\n  \"note\": {{ JSON.stringify('Case ' + $json.case_number + ' | ' + $json.plaintiff + ' vs ' + $json.defendant + ' | lot ' + $json.lot + ' block ' + $json.block + ' | status ' + $json.sale_status + ' | ' + $json.source_url) }}\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "c8ec2835-afbb-4624-999a-269419e76820",
+      "name": "Push to Follow Up Boss",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3824,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "ZXNo7X8qQlApASsp",
+          "name": "Unnamed credential"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "seen_cases",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "b6c7adb9-9d48-427b-ab19-1aa0c5ba590a",
+      "name": "Record it as sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4048,
+        528
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "fub_failed",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "e83bbbac-a454-4c13-9e5c-919c3f400fbc",
+      "name": "Fallback sheet if FUB refuses",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4048,
+        720
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What happened this run, per county, in something a person can read.\nconst d = $('New, changed, or seen before').item.json;\nconst c = d.counts || {};\n\nconst line = l => '  ' + l.address + (l.city ? ', ' + l.city : '') + '  case ' + l.case_number + '  ' + l.sale_status;\n\nconst parts = [\n  d.county,\n  '  ' + c.blocks + ' listings found, ' + c.by_rules + ' parsed by rules, ' + c.by_ai + ' recovered by AI, ' + c.unreadable + ' unreadable',\n  '',\n  '  New leads: ' + d.fresh.length,\n  ...(d.fresh.length ? d.fresh.slice(0, 20).map(line) : ['    none']),\n  '',\n  '  Status changes: ' + d.updated.length,\n  ...(d.updated.length ? d.updated.slice(0, 20).map(l => '  ' + l.address + '  ' + l.was + ' to ' + l.sale_status) : ['    none']),\n  '',\n  '  Already on file, unchanged: ' + d.unchanged.length,\n  '  Source: ' + d.document_url\n];\n\nreturn [{ json: {\n  county: d.county,\n  new_leads: d.fresh.length,\n  status_changes: d.updated.length,\n  unreadable: c.unreadable,\n  body: parts.join('\\n')\n}}];"
+      },
+      "id": "2b9becab-ed4e-43c8-85ae-ae1f9a93d4bd",
+      "name": "Write the run summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3824,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "counties",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "county"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "7e72d468-c8a1-4f96-a8be-bde9456e14fa",
+      "name": "Remember this week's URL",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4048,
+        912
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "OWNER_EMAIL",
+        "subject": "={{ $json.county }} sheriff sale — {{ $json.new_leads }} new, {{ $json.status_changes }} changed",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "521c06eb-c76a-41c5-be8d-40620ee5472c",
+      "name": "Email the summary",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4048,
+        1104
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "2c76e8a0-4694-4185-aa8c-acea2bae9762",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// A county that failed to fetch, had no link, or produced nothing readable.\n// Flagged rather than skipped in silence.\nconst cfg = $('One county at a time').item.json;\nreturn [{ json: {\n  county: cfg.county,\n  source_url: cfg.source_url,\n  problem: String($json.note || $json.error?.message || 'could not read the source this week'),\n  checked_at: new Date().toISOString()\n}}];"
+      },
+      "id": "24a57f36-adfa-413b-a315-80973675662f",
+      "name": "Flag the county",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "CONFIG_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "source_problems",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "26dd2535-7acd-4c59-8604-3bd84b5ee2ed",
+      "name": "Log the source problem",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2352,
+        1424
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "d7a871af-d54d-4eca-8d64-8d4d0af8079d",
+      "name": "Pace between counties",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4272,
+        912
+      ],
+      "webhookId": "county-pace"
+    },
+    {
+      "parameters": {},
+      "id": "753962d9-640b-4568-9f5d-1acbaf5a1622",
+      "name": "Test on one document",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        560,
+        1808
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The proof of concept milestone: one county, one document, parsed.\n// Point this at a real URL and run it without touching the CRM.\nreturn [{ json: {\n  county: 'TEST COUNTY',\n  source_url: 'https://www.somersetcountynj.gov/government/elected-officials/sheriff-s-office/divisions/sheriff-sales',\n  link_pattern: 'sale',\n  parser: 'default',\n  active: 'yes',\n  last_seen_url: ''\n}}];"
+      },
+      "id": "13fb3668-60e1-4903-b5b8-148a4d1e95c5",
+      "name": "One county, no CRM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        1808
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Tuesdays 7am": {
+      "main": [
+        [
+          {
+            "node": "Read the county list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the county list": {
+      "main": [
+        [
+          {
+            "node": "One county at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One county at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Fetch the county page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch the county page": {
+      "main": [
+        [
+          {
+            "node": "Find this week's document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag the county",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find this week's document": {
+      "main": [
+        [
+          {
+            "node": "Anything new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything new?": {
+      "main": [
+        [
+          {
+            "node": "Download the PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag the county",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download the PDF": {
+      "main": [
+        [
+          {
+            "node": "PDF to text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag the county",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF to text": {
+      "main": [
+        [
+          {
+            "node": "Parse the listings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag the county",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse the listings": {
+      "main": [
+        [
+          {
+            "node": "Anything the rules missed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything the rules missed?": {
+      "main": [
+        [
+          {
+            "node": "AI reads the leftovers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge and dedupe the document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI reads the leftovers": {
+      "main": [
+        [
+          {
+            "node": "Merge and dedupe the document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge and dedupe the document": {
+      "main": [
+        [
+          {
+            "node": "Read cases already sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read cases already sent": {
+      "main": [
+        [
+          {
+            "node": "New, changed, or seen before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New, changed, or seen before": {
+      "main": [
+        [
+          {
+            "node": "One lead per row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Write the run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One lead per row": {
+      "main": [
+        [
+          {
+            "node": "Push to Follow Up Boss",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Push to Follow Up Boss": {
+      "main": [
+        [
+          {
+            "node": "Record it as sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback sheet if FUB refuses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record it as sent": {
+      "main": [
+        [
+          {
+            "node": "Pace between counties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback sheet if FUB refuses": {
+      "main": [
+        [
+          {
+            "node": "Pace between counties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the run summary": {
+      "main": [
+        [
+          {
+            "node": "Remember this week's URL",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email the summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember this week's URL": {
+      "main": [
+        [
+          {
+            "node": "Pace between counties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag the county": {
+      "main": [
+        [
+          {
+            "node": "Log the source problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the source problem": {
+      "main": [
+        [
+          {
+            "node": "Pace between counties",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace between counties": {
+      "main": [
+        [
+          {
+            "node": "One county at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test on one document": {
+      "main": [
+        [
+          {
+            "node": "One county, no CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One county, no CRM": {
+      "main": [
+        [
+          {
+            "node": "Fetch the county page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8eda0433-9214-4332-8aee-d22a70ba3721",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "CtN5uH2ZOarTLwYC",
+  "tags": []
+}

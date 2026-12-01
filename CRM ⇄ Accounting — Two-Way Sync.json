@@ -1,0 +1,776 @@
+{
+  "name": "CRM ⇄ Accounting — Two-Way Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crm-change",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9f94bbce-648e-4435-af51-fe1ec662bf33",
+      "name": "CRM changed something",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        720,
+        336
+      ],
+      "webhookId": "crm-change"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "acct-change",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4031e6b9-b875-4c26-b8ee-79cf3c58a513",
+      "name": "Accounting changed something",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        720,
+        528
+      ],
+      "webhookId": "acct-change"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "eeff1c59-c518-4627-adb7-0158b915637d",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        944,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalise both platforms into one event shape, then work out whether this\n// change is an echo of something we wrote ourselves.\n\nconst clean = s => String(s == null ? '' : s).trim();\nconst lower = s => clean(s).toLowerCase();\nconst digits = s => clean(s).replace(/\\D/g, '').slice(-10);\n\n// company names never match across systems, the domain does\nconst domainOf = (email, site) => {\n  const fromSite = lower(site).replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];\n  if (fromSite) return fromSite;\n  return lower(email).split('@')[1] || '';\n};\nconst FREE = ['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','live.com'];\n\nconst fromCrm = $('CRM changed something').isExecuted;\n\nreturn $input.all().map(item => {\n  const b = item.json.body || item.json;\n  const src = fromCrm ? 'crm' : 'accounting';\n\n  // Every write we make stamps sync_origin. If it comes back to us wearing\n  // our own stamp, it is an echo and the chain stops here.\n  const stamp = clean(b.sync_origin || b.custom_fields?.sync_origin || b.CustomField?.sync_origin);\n  const echo = stamp === 'sync' ;\n\n  const email = lower(b.email || b.PrimaryEmailAddr?.Address);\n  const company = clean(b.company || b.companyName || b.CompanyName || b.DisplayName);\n\n  return { json: {\n    source: src,\n    entity: lower(b.entity || b.type || (b.Invoice ? 'invoice' : 'contact')),\n    action: lower(b.action || b.event || 'updated'),\n    echo,\n    external_id: clean(b.id || b.Id || b.contact_id),\n    email,\n    phone: digits(b.phone || b.PrimaryPhone?.FreeFormNumber),\n    company,\n    domain: domainOf(email, b.website || b.WebAddr?.URI),\n    first_name: clean(b.first_name || b.firstName || b.GivenName),\n    last_name: clean(b.last_name || b.lastName || b.FamilyName),\n    amount: Number(b.amount || b.TotalAmt || 0),\n    balance: Number(b.balance || b.Balance || 0),\n    doc_number: clean(b.invoice_number || b.DocNumber),\n    status: lower(b.status || b.payment_status),\n    changed_at: clean(b.updated_at || b.MetaData?.LastUpdatedTime) || new Date().toISOString(),\n    free_mail: FREE.indexOf(domainOf(email, b.website)) !== -1,\n    raw: JSON.stringify(b).slice(0, 4000)\n  }};\n});"
+      },
+      "id": "145c308c-d4ee-4f75-99d0-6874650b6d6b",
+      "name": "Normalise the change",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e1",
+              "leftValue": "={{ $json.echo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9305f11d-e7d2-4b6d-839e-027406911f83",
+      "name": "Is this our own echo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1392,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// An echo. Nothing to do. Logged so the loop is visible in testing.\nconsole.log('echo ignored: ' + $json.entity + ' ' + $json.external_id);\nreturn [];"
+      },
+      "id": "4fa6c307-7a7d-4d95-a862-1e4498afd99b",
+      "name": "Stop the loop",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1616,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM sync_map WHERE crm_id = $1 OR acct_id = $1 OR domain = $2 OR email = $3 LIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ $json.external_id }},{{ $json.domain }},{{ $json.email }}"
+        }
+      },
+      "id": "d06afb79-15b4-4536-902b-ad8415c635e4",
+      "name": "Find the pair",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1616,
+        624
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decide what to do with this change: create, update, or hand to a human.\n// Conflicts are resolved by field ownership, not by whoever wrote last.\n\n// Which system is trusted for which field. Agreed with the client up front\n// and changed here, not in code scattered across the workflow.\nconst OWNER = {\n  first_name: 'crm',\n  last_name:  'crm',\n  phone:      'crm',\n  email:      'crm',\n  company:    'crm',\n  amount:     'accounting',\n  balance:    'accounting',\n  status:     'accounting',\n  doc_number: 'accounting'\n};\n\nconst e = $('Normalise the change').item.json;\nconst pair = $json && $json.id ? $json : null;\n\nconst problems = [];\n\n// a personal address tells us nothing about which company this belongs to\nif (e.entity === 'contact' && e.free_mail && !pair) {\n  problems.push('free mail address with no existing pair, cannot match to a company safely');\n}\nif (!e.email && !e.domain && !pair) {\n  problems.push('no email or domain to match on');\n}\n\n// both sides edited since the last sync\nlet conflictFields = [];\nif (pair) {\n  const lastSync = new Date(pair.last_synced_at || 0);\n  const otherChanged = new Date(e.source === 'crm' ? pair.acct_changed_at : pair.crm_changed_at);\n  if (otherChanged > lastSync) {\n    // work out which fields are actually contested, and who owns them\n    conflictFields = Object.keys(OWNER).filter(f => e[f] !== undefined && e[f] !== '' );\n  }\n}\n\n// only fields this source owns are allowed through\nconst allowed = {};\nfor (const [field, owner] of Object.entries(OWNER)) {\n  if (owner !== e.source) continue;\n  if (e[field] === undefined || e[field] === '') continue;\n  allowed[field] = e[field];\n}\n\nconst rejected = Object.entries(OWNER)\n  .filter(([f, o]) => o !== e.source && e[f] !== undefined && e[f] !== '')\n  .map(([f, o]) => f + ' is owned by ' + o);\n\nconst target = e.source === 'crm' ? 'accounting' : 'crm';\nconst targetId = pair ? (target === 'crm' ? pair.crm_id : pair.acct_id) : null;\n\nlet decision;\nif (problems.length)        decision = 'needs_human';\nelse if (!Object.keys(allowed).length) decision = 'nothing_to_send';\nelse if (!pair)             decision = 'create';\nelse if (!targetId)         decision = 'create';\nelse                        decision = 'update';\n\nreturn [{ json: {\n  ...e,\n  decision,\n  target,\n  target_id: targetId,\n  pair_id: pair ? pair.id : null,\n  fields: allowed,\n  rejected_fields: rejected.join(', '),\n  conflict_fields: conflictFields.join(', '),\n  problems: problems.join(' | ')\n}}];"
+      },
+      "id": "7db830ae-21d3-41b2-ba26-85d4068b91d4",
+      "name": "Decide what to send",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "create",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "needs_human",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "human"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 3
+        }
+      },
+      "id": "dd847b53-4243-4490-938e-2129249e6b85",
+      "name": "Create, update, or ask",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2064,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.target === 'crm' ? 'CRM_BASE/contacts' : 'ACCT_BASE/customer' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $json.target === 'crm' ? 'Bearer CRM_TOKEN' : 'Bearer ACCT_TOKEN' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({}, $json.fields, { sync_origin: 'sync', sync_source: $json.source })) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "bf737d0c-a217-4f73-82b6-0bbfb157aec8",
+      "name": "Create it on the other side",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2288,
+        336
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.target === 'crm' ? 'CRM_BASE/contacts/' + $json.target_id : 'ACCT_BASE/customer/' + $json.target_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $json.target === 'crm' ? 'Bearer CRM_TOKEN' : 'Bearer ACCT_TOKEN' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({}, $json.fields, { sync_origin: 'sync', sync_source: $json.source })) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "fc03d4cf-4146-4e59-bce0-0a0392d80025",
+      "name": "Update the other side",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2288,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO sync_map (crm_id, acct_id, email, domain, company, crm_changed_at, acct_changed_at, last_synced_at)\nVALUES ($1,$2,$3,$4,$5, CASE WHEN $6='crm' THEN now() END, CASE WHEN $6='accounting' THEN now() END, now())\nON CONFLICT (domain) DO UPDATE SET\n  crm_id  = COALESCE(sync_map.crm_id,  EXCLUDED.crm_id),\n  acct_id = COALESCE(sync_map.acct_id, EXCLUDED.acct_id),\n  crm_changed_at  = COALESCE(EXCLUDED.crm_changed_at,  sync_map.crm_changed_at),\n  acct_changed_at = COALESCE(EXCLUDED.acct_changed_at, sync_map.acct_changed_at),\n  last_synced_at  = now();",
+        "options": {
+          "queryReplacement": "={{ $('Decide what to send').item.json.source === 'crm' ? $('Decide what to send').item.json.external_id : ($json.Id || $json.id) }},{{ $('Decide what to send').item.json.source === 'accounting' ? $('Decide what to send').item.json.external_id : ($json.Id || $json.id) }},{{ $('Decide what to send').item.json.email }},{{ $('Decide what to send').item.json.domain }},{{ $('Decide what to send').item.json.company }},{{ $('Decide what to send').item.json.source }}"
+        }
+      },
+      "id": "d21a3088-f14f-49ee-ac2c-fa8e9651914d",
+      "name": "Record the pairing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2512,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO sync_log (direction, entity, action, external_id, target_id, fields, rejected_fields, conflict_fields, status, logged_at)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ok', now());",
+        "options": {
+          "queryReplacement": "={{ $('Decide what to send').item.json.source }} to {{ $('Decide what to send').item.json.target }},{{ $('Decide what to send').item.json.entity }},{{ $('Decide what to send').item.json.decision }},{{ $('Decide what to send').item.json.external_id }},{{ $('Decide what to send').item.json.target_id }},{{ JSON.stringify($('Decide what to send').item.json.fields) }},{{ $('Decide what to send').item.json.rejected_fields }},{{ $('Decide what to send').item.json.conflict_fields }}"
+        }
+      },
+      "id": "38aef8ce-f6d8-4302-9453-bc5c4b6bd5ba",
+      "name": "Log the sync",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2736,
+        432
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// A write failed. Record it with enough detail to retry by hand, and say\n// plainly what a person should do about it.\nconst d = $('Decide what to send').item.json;\nconst err = String($json.error?.message || $json.message || 'unknown').slice(0, 500);\nconst low = err.toLowerCase();\n\nlet advice = 'Check the payload against the target API and retry.';\nif (low.includes('401') || low.includes('unauthorized') || low.includes('token')) advice = 'Reauthorise the connection, the token has expired.';\nelse if (low.includes('429') || low.includes('rate')) advice = 'Rate limited. It will clear, retry from the sync log.';\nelse if (low.includes('400') || low.includes('validation')) advice = 'The target rejected a field. Check the mapping for ' + Object.keys(d.fields).join(', ') + '.';\nelse if (low.includes('duplicate') || low.includes('already exists')) advice = 'The record already exists on the other side. Pair it manually in sync_map.';\n\nreturn [{ json: {\n  direction: d.source + ' to ' + d.target,\n  entity: d.entity,\n  external_id: d.external_id,\n  target_id: d.target_id,\n  fields: JSON.stringify(d.fields),\n  error_message: err,\n  advice,\n  status: 'failed',\n  logged_at: new Date().toISOString()\n}}];"
+      },
+      "id": "e974a4a6-5407-412f-b52f-3a01387ffb4d",
+      "name": "Explain the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2512,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO sync_log (direction, entity, external_id, target_id, fields, error_message, advice, status, logged_at)\nVALUES ($1,$2,$3,$4,$5,$6,$7,'failed', now());",
+        "options": {
+          "queryReplacement": "={{ $json.direction }},{{ $json.entity }},{{ $json.external_id }},{{ $json.target_id }},{{ $json.fields }},{{ $json.error_message }},{{ $json.advice }}"
+        }
+      },
+      "id": "f6e5f022-63cd-4bee-9349-f9f2377ceabd",
+      "name": "Log the failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2736,
+        624
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "OPS_EMAIL",
+        "subject": "=Sync failed — {{ $json.direction }} — {{ $json.entity }} {{ $json.external_id }}",
+        "emailType": "text",
+        "message": "={{ $json.error_message }}\n\nWhat to do: {{ $json.advice }}\n\nFields it was trying to send: {{ $json.fields }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c9a23d3b-fc13-4730-95a6-4a7adc72f071",
+      "name": "Alert on failure",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2960,
+        624
+      ],
+      "webhookId": "de877a4b-f01b-43b3-b00f-d6b9e75e339a",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO sync_review (source, entity, external_id, email, domain, company, problems, raw, logged_at)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8, now());",
+        "options": {
+          "queryReplacement": "={{ $json.source }},{{ $json.entity }},{{ $json.external_id }},{{ $json.email }},{{ $json.domain }},{{ $json.company }},{{ $json.problems }},{{ $json.raw }}"
+        }
+      },
+      "id": "f1b2ab43-3831-4541-ba0d-c20bb249bf37",
+      "name": "Queue it for a human",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2288,
+        816
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "618c6314-cf9c-4caf-a1d0-f5b3936a720a",
+      "name": "Daily at 7am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  (SELECT count(*) FROM sync_map WHERE acct_id IS NULL) AS crm_only,\n  (SELECT count(*) FROM sync_map WHERE crm_id  IS NULL) AS acct_only,\n  (SELECT count(*) FROM sync_log WHERE status='failed' AND logged_at > now() - interval '24 hours') AS failures,\n  (SELECT count(*) FROM sync_review WHERE resolved_at IS NULL) AS awaiting_human,\n  (SELECT count(*) FROM sync_log WHERE status='ok' AND logged_at > now() - interval '24 hours') AS synced_ok;",
+        "options": {}
+      },
+      "id": "b65ea7f9-0695-4f7c-9657-a4eed9a9d392",
+      "name": "Count the drift",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        944,
+        1040
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "OPS_EMAIL",
+        "subject": "=Sync — {{ $json.synced_ok }} records, {{ $json.failures }} failures, {{ $json.awaiting_human }} waiting on a person",
+        "emailType": "text",
+        "message": "=Synced in the last 24 hours: {{ $json.synced_ok }}\nFailed: {{ $json.failures }}\nWaiting on a person: {{ $json.awaiting_human }}\n\nIn the CRM but not in accounting: {{ $json.crm_only }}\nIn accounting but not in the CRM: {{ $json.acct_only }}\n\nThose last two are the ones worth watching. A number that keeps climbing means something is failing quietly.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "eb65b087-f1e1-4109-91b7-f92fe9f63bd3",
+      "name": "Daily reconciliation",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1168,
+        1040
+      ],
+      "webhookId": "6368681f-3e06-45d3-9a99-5bcf68ab9b9a",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "593c5b3b-f3ff-422a-8435-356a946c449b",
+      "name": "Run the test cases",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Six changes covering every branch. Run this and check sync_log and sync_review.\nreturn [\n  // new contact from the CRM, should create in accounting\n  { json: { body: { entity:'contact', action:'created', id:'crm_8841', first_name:'Dana', last_name:'Whitfield', email:'dana@northgateroofing.com', phone:'+14155550188', company:'Northgate Roofing Ltd', website:'https://northgateroofing.com' } } },\n  // the echo of that write coming back at us, should be dropped\n  { json: { body: { entity:'contact', action:'updated', id:'acct_2201', email:'dana@northgateroofing.com', company:'Northgate Roofing Ltd', sync_origin:'sync' } } },\n  // accounting marks an invoice paid, CRM should take the status but not the name\n  { json: { body: { entity:'invoice', action:'payment_received', Id:'inv_5512', DocNumber:'INV-2026-114', TotalAmt:4800, Balance:0, status:'paid', DisplayName:'Northgate Roofing Limited' } } },\n  // CRM renames the company, accounting should take it\n  { json: { body: { entity:'contact', action:'updated', id:'crm_8841', company:'Northgate Roofing Group', email:'dana@northgateroofing.com' } } },\n  // CRM tries to change an amount, which accounting owns, should be rejected\n  { json: { body: { entity:'invoice', action:'updated', id:'crm_8841', amount:9999, email:'dana@northgateroofing.com' } } },\n  // gmail address with no pairing, should go to the review queue\n  { json: { body: { entity:'contact', action:'created', id:'crm_9002', first_name:'Sam', last_name:'Okafor', email:'sam.okafor@gmail.com' } } }\n];"
+      },
+      "id": "94922196-60b6-4434-87d9-128110c3f53e",
+      "name": "Six test changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        720
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "CRM changed something": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accounting changed something": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge": {
+      "main": [
+        [
+          {
+            "node": "Normalise the change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise the change": {
+      "main": [
+        [
+          {
+            "node": "Is this our own echo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is this our own echo?": {
+      "main": [
+        [
+          {
+            "node": "Find the pair",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop the loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the pair": {
+      "main": [
+        [
+          {
+            "node": "Decide what to send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide what to send": {
+      "main": [
+        [
+          {
+            "node": "Create, update, or ask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create, update, or ask": {
+      "main": [
+        [
+          {
+            "node": "Create it on the other side",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update the other side",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Queue it for a human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create it on the other side": {
+      "main": [
+        [
+          {
+            "node": "Record the pairing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update the other side": {
+      "main": [
+        [
+          {
+            "node": "Record the pairing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record the pairing": {
+      "main": [
+        [
+          {
+            "node": "Log the sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain the failure": {
+      "main": [
+        [
+          {
+            "node": "Log the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the failure": {
+      "main": [
+        [
+          {
+            "node": "Alert on failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily at 7am": {
+      "main": [
+        [
+          {
+            "node": "Count the drift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count the drift": {
+      "main": [
+        [
+          {
+            "node": "Daily reconciliation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the test cases": {
+      "main": [
+        [
+          {
+            "node": "Six test changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Six test changes": {
+      "main": [
+        [
+          {
+            "node": "Normalise the change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6d6808dd-6cd5-4d14-8c38-dc35b3e9bc33",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "ezGbkMWf5j6hPFJO",
+  "tags": []
+}

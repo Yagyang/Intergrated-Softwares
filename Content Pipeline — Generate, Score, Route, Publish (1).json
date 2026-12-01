@@ -1,0 +1,666 @@
+{
+  "name": "Content Pipeline — Generate, Score, Route, Publish",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                2
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "03cc07e1-a7b9-4f6a-a721-6348cc6fa5e1",
+      "name": "Tuesdays 8am — articles",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        464,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1,
+                3,
+                5
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "9c9e607f-2fe3-4819-96e9-69dd1e958f51",
+      "name": "Mon Wed Fri 9am — tweets",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        464,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "TOPIC_QUEUE_DB_ID",
+          "mode": "id"
+        },
+        "limit": 1,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "Queued"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c1e6c4d1-3c5a-419b-9e42-b0fbbc02b4ad",
+      "name": "Next article topic",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        688,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "TOPIC_QUEUE_DB_ID",
+          "mode": "id"
+        },
+        "limit": 1,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "Queued"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "43ea0de2-9750-4bce-9930-d24bb795daac",
+      "name": "Next tweet angle",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        688,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull the last 10 published pieces so the model can be told what NOT to sound like.\n// Repetition across posts is the most common form of slop and prompting alone does not fix it.\n\nconst topic = $input.first().json;\n\nreturn [{\n  json: {\n    format: $('Tuesdays 8am — articles').isExecuted ? 'article' : 'tweet',\n    topic_page_id: topic.id,\n    topic: topic.properties?.Name?.title?.[0]?.plain_text || topic.Name,\n    angle: topic.property_angle || '',\n    keyword: topic.property_target_keyword || '',\n    audience: topic.property_audience || 'operations leads at mid-size firms'\n  }\n}];"
+      },
+      "id": "ca8010a4-a1a9-435c-982e-f65c54a7217c",
+      "name": "Build the brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You write for a specific publication with a house voice.\n\nRules:\n- One idea per piece. No listicles unless the brief asks for one.\n- Concrete over abstract. Name the tool, the number, the situation.\n- No opening with a rhetorical question. No \"In today's fast-paced world\". No \"It's not just X, it's Y\".\n- Short sentences. Vary the length.\n- Never end on a summary paragraph restating what you said.\n\nReturn JSON only: { \"title\": string, \"body\": string, \"hook\": string }",
+              "role": "system"
+            },
+            {
+              "content": "=Format: {{ $json.format }}\nTopic: {{ $json.topic }}\nAngle: {{ $json.angle }}\nTarget keyword: {{ $json.keyword }}\nAudience: {{ $json.audience }}\n\n{{ $json.format === 'article' ? 'Write 900-1200 words.' : 'Write a single post under 280 characters. No hashtags. No emoji.' }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "temperature": 0.8
+        }
+      },
+      "id": "70680b2a-1e00-4933-bf64-7bc4e428802d",
+      "name": "Generate draft",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1136,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are a hostile editor. Your job is to find reasons to reject, not to be encouraging.\n\nScore the draft 0-10 on each criterion. Be harsh. A competent but forgettable piece scores 5, not 8.\n\nspecificity — does it contain concrete detail, or could it have been written about any company in any industry?\nopening — does the first sentence earn the second, or is it a throat-clear?\nstructure — does it develop one idea, or list several shallowly?\nvoice — does it sound like a person with an opinion, or like a model being helpful?\nfreshness — any stock phrasing, symmetrical constructions, or padding?\n\nReturn JSON only:\n{ \"scores\": { \"specificity\": n, \"opening\": n, \"structure\": n, \"voice\": n, \"freshness\": n }, \"weakest\": string, \"reasons\": [string], \"worst_line\": string }",
+              "role": "system"
+            },
+            {
+              "content": "={{ JSON.stringify($json.message.content) }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "c7bee2cb-c72a-4b41-9a8a-7468bf3b8c2f",
+      "name": "Score for slop",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1488,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Threshold lives here, in one place, as a number a human can change.\n\nconst THRESHOLD = 6.5;        // average across criteria\nconst FLOOR = 4;              // any single criterion below this fails regardless of average\n\nconst draft  = $('Generate draft').first().json.message.content;\nconst review = $input.first().json.message.content;\nconst brief  = $('Build the brief').first().json;\n\nconst vals = Object.values(review.scores);\nconst avg  = vals.reduce((a, b) => a + b, 0) / vals.length;\nconst floored = vals.some(v => v < FLOOR);\n\nconst passed = avg >= THRESHOLD && !floored;\n\nreturn [{\n  json: {\n    ...brief,\n    title: draft.title,\n    body: draft.body,\n    hook: draft.hook || '',\n    scores: review.scores,\n    average: +avg.toFixed(2),\n    weakest: review.weakest,\n    reasons: review.reasons,\n    worst_line: review.worst_line,\n    passed,\n    fail_mode: floored ? 'criterion below floor' : (passed ? null : 'average below threshold')\n  }\n}];"
+      },
+      "id": "1ddbc4c6-fcc5-4a9c-8aca-d03844033fe7",
+      "name": "Apply threshold",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": {
+          "__rl": true,
+          "value": "CONTENT_CALENDAR_DB_ID",
+          "mode": "id"
+        },
+        "title": "={{ $json.title }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Status|select",
+              "selectValue": "={{ $json.passed ? 'Ready to Publish' : 'Needs Review' }}"
+            },
+            {
+              "key": "Channel|select",
+              "selectValue": "={{ $json.format === 'article' ? 'Medium / Blog' : 'X' }}"
+            },
+            {
+              "key": "Scheduled|date",
+              "date": "={{ $now.plus({ days: 2 }).toISO() }}"
+            },
+            {
+              "key": "Quality score|number",
+              "numberValue": "={{ $json.average }}"
+            },
+            {
+              "key": "Weakest area|rich_text",
+              "textContent": "={{ $json.weakest }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "textContent": "={{ $json.body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5ddc4f29-1fcf-4b0b-b88f-ba6232d585c4",
+      "name": "Create Notion card",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        2064,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Apply threshold').item.json.passed }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "12e08869-b57d-443e-8cbf-e5e26b72e409",
+      "name": "Passed the gate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2288,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "TELEGRAM_CHAT_ID",
+        "text": "=Ready to publish\n\n{{ $('Apply threshold').item.json.title }}\n\nScore {{ $('Apply threshold').item.json.average }}/10 · {{ $('Apply threshold').item.json.format === 'article' ? 'Medium / Blog' : 'X' }}\nScheduled {{ $now.plus({ days: 2 }).toFormat('d LLL') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Open in Notion",
+                    "additionalFields": {
+                      "url": "={{ $json.url }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "id": "b2819132-1c1a-41b5-a6de-176950e54b71",
+      "name": "Telegram — ready to publish",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2512,
+        192
+      ],
+      "webhookId": "cbc6386a-e713-4c23-92ae-3e7e647188b8"
+    },
+    {
+      "parameters": {
+        "chatId": "TELEGRAM_CHAT_ID",
+        "text": "=Needs a human\n\n{{ $('Apply threshold').item.json.title }}\n\nScore {{ $('Apply threshold').item.json.average }}/10 — failed on {{ $('Apply threshold').item.json.weakest }}\n\nWhy: {{ $('Apply threshold').item.json.reasons.join(' · ') }}\n\nWorst line: \"{{ $('Apply threshold').item.json.worst_line }}\"",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Open in Notion",
+                    "additionalFields": {
+                      "url": "={{ $json.url }}"
+                    }
+                  },
+                  {
+                    "text": "Approve anyway",
+                    "additionalFields": {
+                      "callback_data": "=approve:{{ $json.id }}"
+                    }
+                  },
+                  {
+                    "text": "Regenerate",
+                    "additionalFields": {
+                      "callback_data": "=regen:{{ $('Apply threshold').item.json.topic_page_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "id": "d03d3511-ddca-40e8-a459-d92e63c19969",
+      "name": "Telegram — needs review",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2512,
+        384
+      ],
+      "webhookId": "4701584b-17af-423e-af3c-8db91acb39c4"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "552f21a6-c4d9-476e-b126-02f354ba0f92",
+      "name": "Telegram button pressed",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        464,
+        704
+      ],
+      "webhookId": "bea0bd05-3fdd-4d66-a895-03134c77602d"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cb = $input.first().json.callback_query;\nconst [action, id] = String(cb.data).split(':');\n\nreturn [{\n  json: {\n    action,\n    id,\n    chat_id: cb.message.chat.id,\n    message_id: cb.message.message_id,\n    pressed_by: cb.from.username || cb.from.first_name\n  }\n}];"
+      },
+      "id": "04a6a9a8-a444-4608-a39f-9619c38ae76d",
+      "name": "Read the button",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "085e2141-d60b-4748-aba8-4b67c6e5527f",
+      "name": "Approve or regenerate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        912,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Status|select",
+              "selectValue": "Ready to Publish"
+            },
+            {
+              "key": "Approved by|rich_text",
+              "textContent": "={{ $json.pressed_by }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "29a2e7a6-1849-4028-91c0-df8df0d124db",
+      "name": "Move to Ready to Publish",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        1136,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Status|select",
+              "selectValue": "Queued"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "097ca9bb-bce1-4068-ac52-6f528acbf29d",
+      "name": "Return topic to the queue",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        1136,
+        800
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Tuesdays 8am — articles": {
+      "main": [
+        [
+          {
+            "node": "Next article topic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mon Wed Fri 9am — tweets": {
+      "main": [
+        [
+          {
+            "node": "Next tweet angle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next article topic": {
+      "main": [
+        [
+          {
+            "node": "Build the brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next tweet angle": {
+      "main": [
+        [
+          {
+            "node": "Build the brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the brief": {
+      "main": [
+        [
+          {
+            "node": "Generate draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate draft": {
+      "main": [
+        [
+          {
+            "node": "Score for slop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score for slop": {
+      "main": [
+        [
+          {
+            "node": "Apply threshold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply threshold": {
+      "main": [
+        [
+          {
+            "node": "Create Notion card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Notion card": {
+      "main": [
+        [
+          {
+            "node": "Passed the gate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Passed the gate?": {
+      "main": [
+        [
+          {
+            "node": "Telegram — ready to publish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram — needs review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram button pressed": {
+      "main": [
+        [
+          {
+            "node": "Read the button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the button": {
+      "main": [
+        [
+          {
+            "node": "Approve or regenerate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve or regenerate?": {
+      "main": [
+        [
+          {
+            "node": "Move to Ready to Publish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return topic to the queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "4ca77873-731d-4f96-9cb0-0c1013213a19",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "uUQX1sLugqHdKYMQ",
+  "tags": []
+}

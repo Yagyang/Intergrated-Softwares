@@ -1,0 +1,1042 @@
+{
+  "name": "Outlook Follow-up Engine — Inbound + Outbound",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "9c498133-ffd5-4b3a-9b62-c50235abedf2",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "5af62064-a8d0-4774-9f90-851edfdda918",
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -128,
+        832
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything that changes per client lives here.\nconst demo = true; // false = live Outlook via Microsoft Graph\n\nreturn [{ json: {\n  demo,\n  mode: 'draft',              // 'draft' = drafts for review. 'send' = sends automatically.\n  now: demo ? '2026-09-28T10:00:00Z' : new Date().toISOString(), // fixed clock for the demo\n  trackCategory: 'Auto Follow-up', // only emails with this Outlook category are tracked\n  lookbackDays: 30,\n  cadence: [3, 4, 7],         // days after the previous touch: follow-up 1, 2, 3\n  oooPauseDays: 5,            // out-of-office pauses the sequence instead of stopping it\n  sendWindow: { days: [1, 2, 3, 4, 5], startHour: 8, endHour: 17 }, // UTC\n  sender: { name: 'Your Name', email: 'you@yourcompany.com' },\n  optOut: '\\\\b(unsubscribe|remove me|not interested|stop emailing|take me off)\\\\b',\n\n  // Inbound: emails waiting on YOU\n  inbound: {\n    lookbackDays: 7,\n    warnHours: 4,             // \"due soon\"\n    overdueHours: 24,\n    criticalHours: 72,\n    vipDomains: ['keyaccount.com'],   // always sorted to the top\n    ignoreCategory: 'No Reply Needed', // tag an email with this to silence it\n  },\n}}];"
+      },
+      "id": "07f2d1fc-4d9a-40d6-80f5-e9c5eea6a520",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        96,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "bf9744d9-bfe9-489a-b143-cc6778130de7",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4d74a1ed-6a16-434b-83a0-d1199bce3dc6",
+      "name": "Demo Data?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        304,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nine threads. Each one exercises a different path through the logic.\nconst cfg = $('Config').first().json;\nconst now = new Date(cfg.now).getTime();\nconst ago = d => new Date(now - d * 864e5).toISOString();\n\nconst t = (id, name, email, subject, sentDaysAgo, messages = [], priorState = null) => ({ json: {\n  conversationId: id, messageId: 'msg-' + id, to: { name, email }, subject,\n  sentAt: ago(sentDaysAgo), messages, priorState,\n}});\n\nreturn [\n  // No reply after 4 days -> follow-up 1\n  t('conv-001', 'Dana Price', 'dana@northfreight.com', 'Detention billing on your lanes', 4),\n  // Follow-up 1 sent 6 days ago, still nothing -> follow-up 2\n  t('conv-002', 'Marco Ruiz', 'marco@ruizlogistics.com', 'Invoice reconciliation', 10, [],\n    { stage: 1, lastTouchAt: ago(6), sentKeys: ['conv-002:1'] }),\n  // Real reply -> stop\n  t('conv-003', 'Priya Shah', 'priya@harbourco.com', 'Carrier invoice checks', 5,\n    [{ from: 'priya@harbourco.com', receivedAt: ago(2), subject: 'RE: Carrier invoice checks',\n       bodyPreview: 'Thanks, can you send more detail on pricing?' }]),\n  // Out of office -> pause, not stop\n  t('conv-004', 'Tom Hale', 'tom@haletrans.com', 'Quick question on detention', 6,\n    [{ from: 'tom@haletrans.com', receivedAt: ago(2), subject: 'Automatic reply: Quick question on detention',\n       bodyPreview: 'I am out of the office until Thursday with limited access to email.' }]),\n  // Opt-out -> stop and mark\n  t('conv-005', 'Lena Ortiz', 'lena@ortizfreight.com', 'Accessorial disputes', 5,\n    [{ from: 'lena@ortizfreight.com', receivedAt: ago(1), subject: 'RE: Accessorial disputes',\n       bodyPreview: 'Not interested, please remove me from your list.' }]),\n  // Sent yesterday -> wait\n  t('conv-006', 'Jon Webb', 'jon@webbhaul.com', 'POD matching', 1),\n  // All three follow-ups already sent -> sequence complete\n  t('conv-007', 'Ade Bello', 'ade@bellolanes.com', 'Rate con checks', 30, [],\n    { stage: 3, lastTouchAt: ago(8), sentKeys: ['conv-007:1', 'conv-007:2', 'conv-007:3'] }),\n  // Last run sent follow-up 1 but crashed before saving state -> repair, don't resend\n  t('conv-008', 'Kim Doyle', 'kim@doylexpress.com', 'Detention capture', 5, [],\n    { stage: 0, lastTouchAt: ago(5), sentKeys: ['conv-008:1'] }),\n  // Bounce -> stop\n  t('conv-009', 'Ops Team', 'ops@closedcarrier.com', 'Freight audit', 3,\n    [{ from: 'postmaster@closedcarrier.com', receivedAt: ago(2.9), subject: 'Undeliverable: Freight audit',\n       bodyPreview: 'Delivery has failed to these recipients.' }]),\n];"
+      },
+      "id": "3f0dbb3c-3bcb-4fc8-8297-423dbbaf6a43",
+      "name": "Sample Threads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=sentDateTime ge {{ new Date(new Date($('Config').first().json.now).getTime() - $('Config').first().json.lookbackDays * 864e5).toISOString() }} and categories/any(c:c eq '{{ $('Config').first().json.trackCategory }}')"
+            },
+            {
+              "name": "$select",
+              "value": "id,conversationId,subject,toRecipients,sentDateTime,categories"
+            },
+            {
+              "name": "$top",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body['@odata.nextLink'] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body['@odata.nextLink'] }}"
+            }
+          }
+        }
+      },
+      "id": "3044b900-1ef1-4b80-882b-56a2204a669a",
+      "name": "Graph: Get Tagged Sent Mail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        528,
+        864
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Graph returns pages of messages. Flatten them, then keep one row per\n// conversation: the earliest tagged email is the original we follow up on.\nconst all = $input.all().flatMap(i => i.json.value || []);\nconst byConv = {};\nfor (const m of all) {\n  const cur = byConv[m.conversationId];\n  if (!cur || new Date(m.sentDateTime) < new Date(cur.sentDateTime)) byConv[m.conversationId] = m;\n}\nreturn Object.values(byConv).map(m => {\n  const r = m.toRecipients?.[0]?.emailAddress || {};\n  return { json: {\n    conversationId: m.conversationId, messageId: m.id, subject: m.subject, sentAt: m.sentDateTime,\n    to: { name: r.name || '', email: (r.address || '').toLowerCase() }, messages: [], priorState: null,\n  }};\n});"
+      },
+      "id": "b81bffe4-ad00-4171-b608-0acad6c41d1e",
+      "name": "Normalise Sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.microsoft.com/v1.0/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=conversationId eq '{{ $json.conversationId }}'"
+            },
+            {
+              "name": "$select",
+              "value": "from,subject,bodyPreview,receivedDateTime"
+            },
+            {
+              "name": "$top",
+              "value": "50"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5402a5b7-df47-4f14-888a-90826976a0b9",
+      "name": "Graph: Get Thread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        976,
+        864
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pair each thread's messages back onto the thread it came from.\nconst threads = $('Normalise Sent').all();\nreturn $input.all().map((r, i) => {\n  const idx = r.pairedItem?.item ?? i;\n  return { json: {\n    ...threads[idx].json,\n    messages: (r.json.value || []).map(m => ({\n      from: (m.from?.emailAddress?.address || '').toLowerCase(),\n      receivedAt: m.receivedDateTime, subject: m.subject, bodyPreview: m.bodyPreview,\n    })),\n  }};\n});"
+      },
+      "id": "abad682b-32b8-4a77-92d5-11457b9daf76",
+      "name": "Attach Replies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One decision per thread. Order matters: stop conditions first,\n// then state repair, then timing. Nothing here sends anything.\nconst cfg = $('Config').first().json;\nconst now = new Date(cfg.now);\nconst DAY = 864e5;\nconst store = $getWorkflowStaticData('global');\nstore.threads = store.threads || {};\n\nconst optOut = new RegExp(cfg.optOut, 'i');\nconst me = cfg.sender.email.toLowerCase();\nconst isBounce = m => /(postmaster|mailer-daemon)@/i.test(m.from || '')\n  || /^(undeliverable|delivery status notification|mail delivery failed)/i.test(m.subject || '');\nconst isAuto = m => /^(automatic reply|auto:|autoreply|out of office)/i.test(m.subject || '')\n  || /out of (the )?office/i.test(m.bodyPreview || '');\nconst inWindow = d => cfg.sendWindow.days.includes(d.getUTCDay())\n  && d.getUTCHours() >= cfg.sendWindow.startHour && d.getUTCHours() < cfg.sendWindow.endHour;\nconst day = d => d.toISOString().slice(0, 10);\n\nconst out = [];\nfor (const { json: t } of $input.all()) {\n  const state = {\n    stage: 0, lastTouchAt: t.sentAt, sentKeys: [], status: 'active',\n    ...(store.threads[t.conversationId] || {}), ...(t.priorState || {}),\n  };\n  const sentAt = new Date(t.sentAt);\n  const inbound = (t.messages || []).filter(m =>\n    (m.from || '').toLowerCase() !== me && new Date(m.receivedAt) >= sentAt);\n  const bounce = inbound.find(isBounce);\n  const auto = inbound.filter(m => !isBounce(m) && isAuto(m));\n  const human = inbound.filter(m => !isBounce(m) && !isAuto(m));\n  const highestSent = Math.max(0, ...state.sentKeys.map(k => Number(k.split(':').pop())));\n\n  let action, reason, nextStage = null, nextDueAt = null;\n\n  if (!['active', 'paused'].includes(state.status)) {\n    action = 'already_closed'; reason = `Closed earlier: ${state.status}`;\n  } else if (bounce) {\n    action = 'stop_bounced'; reason = `Bounced (${bounce.from})`;\n  } else if (human.some(m => optOut.test(m.bodyPreview || ''))) {\n    action = 'stop_optout'; reason = 'Asked to be removed';\n  } else if (human.length) {\n    action = 'stop_replied'; reason = `Replied ${day(new Date(human[0].receivedAt))}`;\n  } else if (highestSent > state.stage) {\n    action = 'repair_state';\n    reason = `Follow-up ${highestSent} already went out but state said ${state.stage}. Fixed state, not resending.`;\n    state.stage = highestSent;\n    state.lastTouchAt = now.toISOString();\n  } else if (state.stage >= cfg.cadence.length) {\n    action = 'sequence_complete'; reason = `All ${cfg.cadence.length} follow-ups sent, no reply`;\n  } else {\n    const lastAuto = auto.map(m => new Date(m.receivedAt)).sort((a, b) => b - a)[0];\n    const pausedUntil = lastAuto ? new Date(lastAuto.getTime() + cfg.oooPauseDays * DAY) : null;\n    const due = new Date(new Date(state.lastTouchAt).getTime() + cfg.cadence[state.stage] * DAY);\n    const dueAt = pausedUntil && pausedUntil > due ? pausedUntil : due;\n\n    if (pausedUntil && pausedUntil > now) {\n      action = 'pause_ooo'; reason = `Out of office. Paused until ${day(pausedUntil)}`; nextDueAt = dueAt;\n    } else if (dueAt > now) {\n      action = 'wait'; reason = `Follow-up ${state.stage + 1} due ${day(dueAt)}`; nextDueAt = dueAt;\n    } else if (!inWindow(now)) {\n      action = 'hold_window'; reason = 'Due, but outside the send window';\n    } else {\n      nextStage = state.stage + 1;\n      action = 'send_followup'; reason = `Follow-up ${nextStage} of ${cfg.cadence.length}`;\n    }\n  }\n\n  out.push({ json: {\n    ...t, state, action, reason, nextStage,\n    nextDueAt: nextDueAt ? nextDueAt.toISOString() : null,\n    idempotencyKey: nextStage ? `${t.conversationId}:${nextStage}` : null,\n  }});\n}\nreturn out;"
+      },
+      "id": "bcc12873-aed1-451b-8a5c-0f7fa810bb32",
+      "name": "Decide Next Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Short, plain follow-ups. Same thread, so no subject line to write.\nconst cfg = $('Config').first().json;\nconst templates = {\n  1: f => `Hi ${f},\\n\\nBumping this in case it got buried. Worth a quick reply either way?\\n\\n${cfg.sender.name}`,\n  2: f => `Hi ${f},\\n\\nOne more on this. If the timing's wrong, just say and I'll leave it.\\n\\n${cfg.sender.name}`,\n  3: f => `Hi ${f},\\n\\nI'll close this off here. If it's useful later, reply to this thread and I'll pick it up.\\n\\n${cfg.sender.name}`,\n};\nreturn $input.all().map(({ json: t }) => {\n  if (t.action !== 'send_followup') return { json: t };\n  const first = (t.to.name || '').split(' ')[0] || 'there';\n  const text = templates[t.nextStage](first);\n  return { json: { ...t, followUp: { stage: t.nextStage, text, html: text.replace(/\\n/g, '<br>') } } };\n});"
+      },
+      "id": "34b7c813-f413-4cfd-876c-264d291db352",
+      "name": "Build Follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "7df14d67-1e19-48da-aa23-37c4671a2c53",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5bcf6265-df55-4c7a-a050-ac673b645492",
+      "name": "Demo Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1856,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Stands in for the Graph call in demo mode. Same output shape as live.\nconst cfg = $('Config').first().json;\nreturn $input.all().map(({ json: t }) => t.action !== 'send_followup' ? { json: t } : { json: {\n  ...t,\n  delivery: {\n    status: cfg.mode === 'send' ? 'sent' : 'drafted',\n    draftId: `draft-${t.conversationId}-${t.nextStage}`,\n    at: cfg.now, simulated: true,\n  },\n}});"
+      },
+      "id": "fb62d0d1-d2ee-46c0-8b96-59f3686b9835",
+      "name": "Outlook (Simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "ab467131-f13e-4b7b-b321-10e485b88758",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "send_followup",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "39c8b620-0b96-4c06-a1fc-9be81d18ad0b",
+      "name": "Needs Sending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.microsoft.com/v1.0/me/messages/{{ $json.messageId }}/{{ $('Config').first().json.mode === 'send' ? 'reply' : 'createReply' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ comment: $json.followUp.html, message: { toRecipients: [{ emailAddress: { address: $json.to.email, name: $json.to.name } }] } }) }}",
+        "options": {}
+      },
+      "id": "a48cb160-4858-4e8f-85ef-62444da36b20",
+      "name": "Graph: Reply or Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2288,
+        816
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// A failed Graph call does not advance the stage. Next run retries it.\nconst cfg = $('Config').first().json;\nconst src = $('Needs Sending?').item.json;\nconst res = $json;\nconst failed = !!res.error;\nreturn { json: {\n  ...src,\n  delivery: {\n    status: failed ? 'failed' : (cfg.mode === 'send' ? 'sent' : 'drafted'),\n    draftId: res.id || '',\n    error: failed ? String(res.error.message || res.error) : '',\n    at: cfg.now, simulated: false,\n  },\n}};"
+      },
+      "id": "6b5fc93c-f421-4601-bf4e-3c6f48937478",
+      "name": "Mark Delivered",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2512,
+        816
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "861ad292-9eff-478e-8448-5cfece71eea4",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2736,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The only place state changes. Idempotency key goes in before the stage\n// moves, so a thread can never get the same follow-up twice.\nconst cfg = $('Config').first().json;\nconst store = $getWorkflowStaticData('global');\nstore.threads = store.threads || {};\nconst statusFor = {\n  stop_replied: 'replied', stop_optout: 'opted_out', stop_bounced: 'bounced',\n  sequence_complete: 'complete', pause_ooo: 'paused',\n};\n\nreturn $input.all().map(({ json: t }) => {\n  const s = { ...t.state, sentKeys: [...(t.state.sentKeys || [])] };\n  let result = t.action;\n\n  if (t.action === 'send_followup') {\n    if (t.delivery?.status === 'failed') {\n      result = 'send_failed_will_retry';\n    } else if (s.sentKeys.includes(t.idempotencyKey)) {\n      result = 'duplicate_blocked';\n    } else {\n      s.sentKeys.push(t.idempotencyKey);\n      s.stage = t.nextStage;\n      s.lastTouchAt = t.delivery.at;\n      result = `${t.delivery.status}_followup_${t.nextStage}`;\n    }\n  }\n\n  s.status = statusFor[t.action] || (t.action === 'already_closed' ? s.status : 'active');\n  s.updatedAt = cfg.now;\n  store.threads[t.conversationId] = s;\n\n  return { json: {\n    conversation: t.conversationId, to: t.to.email, subject: t.subject,\n    result, reason: t.reason, stage: s.stage, status: s.status,\n    nextDueAt: t.nextDueAt || '', draftId: t.delivery?.draftId || '',\n    preview: t.followUp?.text || '',\n  }};\n});"
+      },
+      "id": "7e3b5ec3-8d8b-452a-957c-430677813d0a",
+      "name": "Record State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2944,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst results = {};\nfor (const r of rows) results[r.result] = (results[r.result] || 0) + 1;\nreturn [{ json: { ranAt: $('Config').first().json.now, threads: rows.length, results } }];"
+      },
+      "id": "f3275cd8-6508-47ca-b3d6-7f4c8ef9094f",
+      "name": "Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3168,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "ec84058b-712c-40e7-9a9c-b567c687a4b3",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "070563ce-7872-4ed7-bb37-9b6d91ff7aa0",
+      "name": "In: Demo Data?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        304,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Eleven conversations in your inbox. Each hits a different rule.\nconst cfg = $('Config').first().json;\nconst me = cfg.sender.email;\nconst now = new Date(cfg.now).getTime();\nconst hrs = h => new Date(now - h * 36e5).toISOString();\nconst msg = (id, fromName, fromEmail, hoursAgo, subject, bodyPreview, extra = {}) => ({\n  id, from: { name: fromName, email: fromEmail }, receivedAt: hrs(hoursAgo), subject, bodyPreview,\n  headers: {}, categories: [], inference: 'focused', webLink: '#', ...extra,\n});\nconst conv = (id, messages, priorState = null) => ({ json: { conversationId: id, messages, priorState } });\n\nreturn [\n  // Client question, 30h, no reply -> overdue\n  conv('in-001', [msg('m-001', 'Sarah Cole', 'sarah@brightco.com', 30, 'Quote for the reporting build',\n    'Hi, can you send over a quote for the reporting build? We want to start next month.')]),\n  // Receipt from a no-reply address -> ignored\n  conv('in-002', [msg('m-002', 'Stripe', 'no-reply@stripe.com', 40, 'Your receipt', 'Payment received.')]),\n  // Newsletter with List-Unsubscribe -> ignored\n  conv('in-003', [msg('m-003', 'SaaS Weekly', 'news@saasweekly.io', 50, 'This week in SaaS',\n    'Top stories this week...', { headers: { 'list-unsubscribe': '<mailto:unsub@saasweekly.io>' }, inference: 'other' })]),\n  // They emailed, you replied -> nothing to do\n  conv('in-004', [\n    msg('m-004', 'Raj Patel', 'raj@patelbuild.co.uk', 20, 'Site visit', 'Are you free Thursday?'),\n    msg('m-004b', 'You', me, 18, 'RE: Site visit', 'Thursday works.'),\n  ]),\n  // You replied, then they came back -> waiting on you again\n  conv('in-005', [\n    msg('m-005', 'Amy Fox', 'amy@foxmedia.com', 30, 'Workflow access', 'Can you get into n8n?'),\n    msg('m-005b', 'You', me, 28, 'RE: Workflow access', 'Yes, in now.'),\n    msg('m-005c', 'Amy Fox', 'amy@foxmedia.com', 6, 'RE: Workflow access', 'Great. Which credentials do you need from us?'),\n  ]),\n  // \"Thanks!\" -> no reply needed\n  conv('in-006', [\n    msg('m-006a', 'You', me, 30, 'Invoice attached', 'Invoice attached.'),\n    msg('m-006', 'Dan Reid', 'dan@reidco.com', 26, 'RE: Invoice attached', 'Thanks!'),\n  ]),\n  // Calendar response -> ignored\n  conv('in-007', [msg('m-007', 'Chris Lowe', 'chris@lowepartners.com', 30, 'Accepted: Tuesday call', '')]),\n  // VIP, 80h -> critical, top of list\n  conv('in-008', [msg('m-008', 'Helen Marsh', 'helen@keyaccount.com', 80, 'Contract renewal',\n    'We need your sign-off on the renewal terms before Friday. Can you confirm?')]),\n  // Tagged \"No Reply Needed\" -> snoozed\n  conv('in-009', [msg('m-009', 'Leo Grant', 'leo@grantco.com', 40, 'FYI: new office address',\n    'Just so you have it for your records.', { categories: ['No Reply Needed'] })]),\n  // Already reminded at \"overdue\" -> don't nag again\n  conv('in-010', [msg('m-010', 'Nina Brooks', 'nina@brooksltd.com', 30, 'Next steps', 'What are the next steps from here?')],\n    { reminded: ['m-010:overdue'] }),\n  // Arrived an hour ago -> fresh, leave it\n  conv('in-011', [msg('m-011', 'Omar Said', 'omar@saidtech.com', 1, 'Quick one', 'Do you do Make.com as well as n8n?')]),\n];"
+      },
+      "id": "59b8542c-fa6d-4644-beb6-de8e0da4303e",
+      "name": "In: Sample Inbox",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=receivedDateTime ge {{ new Date(new Date($('Config').first().json.now).getTime() - $('Config').first().json.inbound.lookbackDays * 864e5).toISOString() }}"
+            },
+            {
+              "name": "$select",
+              "value": "id,conversationId,receivedDateTime"
+            },
+            {
+              "name": "$top",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body['@odata.nextLink'] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body['@odata.nextLink'] }}"
+            }
+          }
+        }
+      },
+      "id": "8a526ca5-9391-4b55-90b5-cf7565861ed4",
+      "name": "Graph: Get Inbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        528,
+        1488
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per conversation. The thread lookup next pulls the full\n// conversation, including anything you've sent back.\nconst all = $input.all().flatMap(i => i.json.value || []);\nconst seen = {};\nfor (const m of all) seen[m.conversationId] = true;\nreturn Object.keys(seen).map(conversationId => ({ json: { conversationId, messages: [], priorState: null } }));"
+      },
+      "id": "795da72c-f454-474d-a896-d89edc25a757",
+      "name": "In: Group Conversations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        1488
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.microsoft.com/v1.0/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=conversationId eq '{{ $json.conversationId }}'"
+            },
+            {
+              "name": "$select",
+              "value": "id,from,subject,bodyPreview,receivedDateTime,sentDateTime,categories,inferenceClassification,internetMessageHeaders,webLink"
+            },
+            {
+              "name": "$top",
+              "value": "50"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e1c11c1a-cde8-4c84-b38f-0ac2c13b098e",
+      "name": "Graph: Get Inbound Thread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        976,
+        1488
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Graph thread -> the shape Triage expects. Headers become a lowercase map.\nconst convs = $('In: Group Conversations').all();\nreturn $input.all().map((r, i) => {\n  const idx = r.pairedItem?.item ?? i;\n  return { json: {\n    ...convs[idx].json,\n    messages: (r.json.value || []).map(m => ({\n      id: m.id,\n      from: { name: m.from?.emailAddress?.name || '', email: (m.from?.emailAddress?.address || '').toLowerCase() },\n      receivedAt: m.receivedDateTime || m.sentDateTime,\n      subject: m.subject || '', bodyPreview: m.bodyPreview || '',\n      headers: Object.fromEntries((m.internetMessageHeaders || []).map(h => [h.name.toLowerCase(), h.value])),\n      categories: m.categories || [], inference: m.inferenceClassification || 'focused', webLink: m.webLink || '',\n    })),\n  }};\n});"
+      },
+      "id": "ef7d1544-2baa-4e63-98ea-afd6568bcece",
+      "name": "In: Attach Thread",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        1488
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Is this conversation waiting on you? Rules run cheapest-first.\nconst cfg = $('Config').first().json;\nconst c = cfg.inbound;\nconst now = new Date(cfg.now);\nconst me = cfg.sender.email.toLowerCase();\nconst store = $getWorkflowStaticData('global');\nstore.inbound = store.inbound || {};\n\nconst automated = /(^|[.\\-_])(no-?reply|donotreply|do-not-reply|notifications?|mailer-daemon|postmaster|alerts?)@/i;\nconst calendar = /^(accepted|declined|tentative|invitation|updated invitation|canceled|cancelled):/i;\nconst autoReply = m => /^(automatic reply|auto:|autoreply|out of office)/i.test(m.subject) || /out of (the )?office/i.test(m.bodyPreview);\nconst bulk = m => m.headers['list-unsubscribe'] || /bulk|list/i.test(m.headers['precedence'] || '')\n  || (m.headers['auto-submitted'] && m.headers['auto-submitted'] !== 'no') || m.inference === 'other';\nconst thanksOnly = m => m.bodyPreview.trim().length < 60 && !m.bodyPreview.includes('?')\n  && /^(thanks|thank you|cheers|great|perfect|sounds good|got it|will do|ok|okay)\\b/i.test(m.bodyPreview.trim());\nconst tierFor = h => h >= c.criticalHours ? 'critical' : h >= c.overdueHours ? 'overdue' : h >= c.warnHours ? 'due_soon' : null;\nconst weight = { critical: 300, overdue: 200, due_soon: 100 };\n\nreturn $input.all().map(({ json: t }) => {\n  const msgs = [...t.messages].sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt));\n  const last = msgs[msgs.length - 1];\n  const reminded = [...(store.inbound[t.conversationId]?.reminded || []), ...(t.priorState?.reminded || [])];\n  const base = { conversationId: t.conversationId, from: last.from, subject: last.subject,\n    receivedAt: last.receivedAt, webLink: last.webLink, preview: last.bodyPreview };\n  const done = (action, reason) => ({ json: { ...base, action, reason } });\n\n  if (last.from.email.toLowerCase() === me) return done('replied', 'Last message is yours');\n  if (automated.test(last.from.email)) return done('ignored_automated', `Automated sender (${last.from.email})`);\n  if (bulk(last)) return done('ignored_bulk', 'Newsletter or bulk mail');\n  if (calendar.test(last.subject)) return done('ignored_calendar', 'Calendar response');\n  if (autoReply(last)) return done('ignored_autoreply', 'Auto-reply');\n  if (last.categories.includes(c.ignoreCategory)) return done('snoozed', `Tagged \"${c.ignoreCategory}\"`);\n  if (thanksOnly(last)) return done('no_reply_needed', `Just \"${last.bodyPreview.trim()}\"`);\n\n  const hours = Math.floor((now - new Date(last.receivedAt)) / 36e5);\n  const tier = tierFor(hours);\n  if (!tier) return done('fresh', `${hours}h old. Due soon at ${c.warnHours}h`);\n\n  const key = `${last.id}:${tier}`;\n  if (reminded.includes(key)) return done('already_reminded', `Already reminded at ${tier}`);\n\n  const vip = c.vipDomains.some(d => last.from.email.endsWith('@' + d));\n  const question = last.bodyPreview.includes('?');\n  return { json: { ...base, action: 'remind', tier, hours, vip, question, reminderKey: key,\n    priority: weight[tier] + (vip ? 50 : 0) + (question ? 10 : 0) + Math.min(hours, 99) / 100,\n    reason: `${tier.replace('_', ' ')}: ${hours}h${vip ? ', VIP' : ''}${question ? ', asked a question' : ''}` } };\n});"
+      },
+      "id": "fc618f9e-03d7-4eb6-9659-b14f5b81e537",
+      "name": "In: Triage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per conversation, for a sheet or the execution view.\nconst rows = $input.all().map(i => i.json);\nconst results = {};\nfor (const r of rows) results[r.action] = (results[r.action] || 0) + 1;\nreturn [\n  { json: { ranAt: $('Config').first().json.now, conversations: rows.length, results } },\n  ...rows.map(r => ({ json: { conversation: r.conversationId, from: r.from.email, subject: r.subject,\n    action: r.action, reason: r.reason } })),\n];"
+      },
+      "id": "f3ae6b65-16c2-4165-970b-44db6da2513a",
+      "name": "In: Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        1536
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One email to you, worst first. Nothing to remind -> nothing sent.\nconst cfg = $('Config').first().json;\nconst items = $input.all().map(i => i.json).filter(r => r.action === 'remind')\n  .sort((a, b) => b.priority - a.priority);\nif (!items.length) return [];\n\nconst label = { critical: 'Critical', overdue: 'Overdue', due_soon: 'Due soon' };\nconst row = r => `<li><b>${r.from.name || r.from.email}</b>: <a href=\"${r.webLink}\">${r.subject}</a> `\n  + `(${r.hours}h${r.vip ? ', VIP' : ''}${r.question ? ', question' : ''})</li>`;\nconst sections = ['critical', 'overdue', 'due_soon']\n  .map(t => items.filter(r => r.tier === t))\n  .filter(g => g.length)\n  .map(g => `<h3>${label[g[0].tier]}</h3><ul>${g.map(row).join('')}</ul>`).join('');\n\nconst n = items.length;\nreturn [{ json: {\n  to: cfg.sender.email,\n  subject: `${n} email${n === 1 ? '' : 's'} waiting on you`,\n  html: `<p>These are waiting on a reply from you.</p>${sections}`\n    + `<p style=\"color:#888\">Tag an email \"${cfg.inbound.ignoreCategory}\" to stop reminders for it.</p>`,\n  text: items.map(r => `[${label[r.tier]}] ${r.from.name}: ${r.subject} (${r.hours}h)`).join('\\n'),\n  reminders: items.map(r => ({ conversationId: r.conversationId, key: r.reminderKey })),\n}}];"
+      },
+      "id": "068a25dd-6185-486a-8f20-8366321b2334",
+      "name": "In: Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "88c2cbed-23bc-4bbe-8e7c-f066981c28fd",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "37148941-cb6b-4ef4-ab72-deb68d05904a",
+      "name": "In: Demo Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1856,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo stand-in for Graph sendMail.\nreturn [{ json: { ...$input.first().json, delivery: { status: 'sent', simulated: true } } }];"
+      },
+      "id": "541d202a-ca31-4caa-9a72-9fdb3d2d1783",
+      "name": "In: Digest (Simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/sendMail",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { subject: $json.subject, body: { contentType: 'HTML', content: $json.html }, toRecipients: [{ emailAddress: { address: $json.to } }] }, saveToSentItems: false }) }}",
+        "options": {}
+      },
+      "id": "7e3bd56d-850b-43cb-a9f9-aa2d3ffce053",
+      "name": "Graph: Send Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        1424
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reminders only count once the digest has actually gone out.\n// Failed send -> nothing saved -> same reminders go out next run.\nconst digest = $('In: Build Digest').first().json;\nconst res = $input.first().json;\nconst failed = !!res.error;\nconst store = $getWorkflowStaticData('global');\nstore.inbound = store.inbound || {};\nif (!failed) {\n  for (const r of digest.reminders) {\n    const s = store.inbound[r.conversationId] || { reminded: [] };\n    if (!s.reminded.includes(r.key)) s.reminded.push(r.key);\n    store.inbound[r.conversationId] = s;\n  }\n}\nreturn [{ json: { digest: failed ? 'failed_will_retry' : 'sent', subject: digest.subject,\n  reminders: digest.reminders.length, error: failed ? String(res.error.message || res.error) : '', body: digest.text } }];"
+      },
+      "id": "cd773db5-58b9-4eb4-8b0a-48b8fd74641b",
+      "name": "In: Commit Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2288,
+        1328
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Demo Data?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "In: Demo Data?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Data?": {
+      "main": [
+        [
+          {
+            "node": "Sample Threads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Graph: Get Tagged Sent Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph: Get Tagged Sent Mail": {
+      "main": [
+        [
+          {
+            "node": "Normalise Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Sent": {
+      "main": [
+        [
+          {
+            "node": "Graph: Get Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph: Get Thread": {
+      "main": [
+        [
+          {
+            "node": "Attach Replies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Threads": {
+      "main": [
+        [
+          {
+            "node": "Decide Next Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Replies": {
+      "main": [
+        [
+          {
+            "node": "Decide Next Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Next Action": {
+      "main": [
+        [
+          {
+            "node": "Build Follow-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Follow-ups": {
+      "main": [
+        [
+          {
+            "node": "Demo Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Send?": {
+      "main": [
+        [
+          {
+            "node": "Outlook (Simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Sending?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Sending?": {
+      "main": [
+        [
+          {
+            "node": "Graph: Reply or Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Graph: Reply or Draft": {
+      "main": [
+        [
+          {
+            "node": "Mark Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Delivered": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outlook (Simulated)": {
+      "main": [
+        [
+          {
+            "node": "Record State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Record State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record State": {
+      "main": [
+        [
+          {
+            "node": "Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Demo Data?": {
+      "main": [
+        [
+          {
+            "node": "In: Sample Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Graph: Get Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph: Get Inbox": {
+      "main": [
+        [
+          {
+            "node": "In: Group Conversations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Group Conversations": {
+      "main": [
+        [
+          {
+            "node": "Graph: Get Inbound Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph: Get Inbound Thread": {
+      "main": [
+        [
+          {
+            "node": "In: Attach Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Sample Inbox": {
+      "main": [
+        [
+          {
+            "node": "In: Triage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Attach Thread": {
+      "main": [
+        [
+          {
+            "node": "In: Triage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Triage": {
+      "main": [
+        [
+          {
+            "node": "In: Log",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "In: Build Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Build Digest": {
+      "main": [
+        [
+          {
+            "node": "In: Demo Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Demo Send?": {
+      "main": [
+        [
+          {
+            "node": "In: Digest (Simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Graph: Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Digest (Simulated)": {
+      "main": [
+        [
+          {
+            "node": "In: Commit Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph: Send Digest": {
+      "main": [
+        [
+          {
+            "node": "In: Commit Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "79ac4864-14d4-4881-ba2e-45b1fea9d3d9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "UpMEmgosO16mQYd1",
+  "tags": []
+}

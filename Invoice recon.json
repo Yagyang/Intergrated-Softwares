@@ -1,0 +1,487 @@
+{
+  "name": "Invoice recon",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Invoice OCR Processor with Mistral AI\n\nAutomatically extract data from invoices using Mistral's dedicated OCR model and GPT-4o-mini. Process multiple PDF, PNG, or JPG invoices, extract financial fields, validate with confidence scoring, and save to Google Sheets.\n\n### How it works\n1. User uploads invoices via the form (supports multiple files)\n2. Each file is converted to base64 and sent to Mistral OCR\n3. GPT-4o-mini extracts structured invoice fields\n4. Automatic validation assigns confidence scores\n5. Results saved to Google Sheets with status tracking\n\n### Setup steps\n- [ ] Create Mistral API Key at console.mistral.ai\n- [ ] Create OpenAI API Key at platform.openai.com\n- [ ] Connect Google Sheets credentials\n- [ ] Create a Sheet with the required columns\n- [ ] Update `YOUR_GOOGLE_SHEET_ID` in the Sheets node\n\n### Fields extracted\nInvoice Number, Date, Vendor Name, Tax ID, Subtotal, Tax Rate, Tax Amount, Total, Currency",
+        "height": 732,
+        "width": 380
+      },
+      "id": "ba36f561-9964-489f-8700-73abbc53735c",
+      "name": "Main Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        320,
+        -240
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Required Credentials\n\n**1. Mistral API Key**\n- Go to [console.mistral.ai](https://console.mistral.ai)\n- Create HTTP Header Auth credential in n8n\n- Header Name: `Authorization`\n- Header Value: `Bearer YOUR_TOKEN_HERE`\n\n**2. OpenAI API Key**\n- Standard OpenAI credential\n\n**3. Google Sheets**\n- Create Sheet with columns:\n`Invoice Number | Invoice Date | Vendor Name | Vendor Tax ID | Subtotal | Tax Rate (%) | Tax Amount | Total Amount | Currency | Filename | Confidence | Status | Issues | Processed At | Pages`",
+        "height": 372,
+        "width": 844,
+        "color": 2
+      },
+      "id": "5d027db8-bb83-4418-a138-ee6462947554",
+      "name": "Warning - Credentials",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        720,
+        -240
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "## 1. Input",
+        "height": 328,
+        "width": 392,
+        "color": 6
+      },
+      "id": "00ae84ab-dd48-4e5f-9066-9ac42fbb416a",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        720,
+        160
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "## 2. OCR Processing",
+        "height": 328,
+        "width": 728,
+        "color": 6
+      },
+      "id": "4ce28368-8356-4b44-9aea-9b8b01f2e912",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1136,
+        160
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "## 3. AI Extraction",
+        "height": 328,
+        "width": 440,
+        "color": 6
+      },
+      "id": "996ac508-4bff-469c-b187-e9c5961ca2ec",
+      "name": "Section 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1888,
+        160
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "## 4. Output",
+        "height": 328,
+        "width": 352,
+        "color": 6
+      },
+      "id": "0dc99ce7-76d4-42af-8845-37852dafb743",
+      "name": "Section 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2352,
+        160
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "formTitle": "Invoice Upload",
+        "formDescription": "Upload one or more invoices (PDF, PNG, or JPG) to extract data automatically.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Invoices",
+              "fieldType": "file",
+              "acceptFileTypes": ".pdf,.png,.jpg,.jpeg",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "874bef25-ae1c-4344-96c7-da240e4247d0",
+      "name": "Invoice Upload Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "position": [
+        768,
+        240
+      ],
+      "webhookId": "5adbf3b9-30a0-4ce0-989d-4a4c3eccf12a",
+      "typeVersion": 2.2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split binary files from Form Trigger into separate items\nconst binaryData = $input.first().binary;\nconst jsonData = $input.first().json;\n\nif (!binaryData || Object.keys(binaryData).length === 0) {\n  throw new Error('No files uploaded');\n}\n\nconst output = Object.entries(binaryData).map(([key, fileData]) => {\n  return {\n    json: {\n      ...jsonData,\n      binaryKey: key,\n      filename: fileData.fileName || key,\n      mimeType: fileData.mimeType || 'application/octet-stream'\n    },\n    binary: {\n      data: fileData\n    }\n  };\n});\n\nreturn output;"
+      },
+      "id": "d8ea149a-af16-47ca-b609-9c66a509c0ef",
+      "name": "Split Files",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        944,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8b8c11da-0f57-43dd-a6aa-b48de64b8937",
+      "name": "Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "position": [
+        1184,
+        240
+      ],
+      "typeVersion": 3
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convert binary to base64 and build Mistral OCR request body\nconst item = $input.first();\nconst binaryData = item.binary.data;\nconst mimeType = item.json.mimeType;\nconst filename = item.json.filename;\n\n// Get base64 from binary data (n8n stores it in .data property)\nconst base64Data = binaryData.data;\n\n// Build data URL\nconst dataUrl = `data:${mimeType};base64,${base64Data}`;\n\n// Determine document type and build request body for Mistral API\nconst isPdf = mimeType === 'application/pdf' || \n              mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||\n              mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation';\n\nlet requestBody;\nif (isPdf) {\n  requestBody = {\n    model: 'mistral-ocr-latest',\n    document: {\n      type: 'document_url',\n      document_url: dataUrl\n    }\n  };\n} else {\n  requestBody = {\n    model: 'mistral-ocr-latest',\n    document: {\n      type: 'image_url',\n      image_url: dataUrl\n    }\n  };\n}\n\nreturn [{\n  json: {\n    filename: filename,\n    mimeType: mimeType,\n    requestBody: requestBody\n  }\n}];"
+      },
+      "id": "457d909a-f498-4af9-bd45-decdba380aeb",
+      "name": "Prepare OCR Request",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1392,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/ocr",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "018d8a00-2170-43d3-8d82-64f1e386eea8",
+      "name": "Mistral OCR",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1552,
+        240
+      ],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare OCR text for extraction\nconst ocrResult = $input.first().json;\nconst originalData = $('Prepare OCR Request').first().json;\n\nlet fullText = '';\nlet pageCount = 1;\n\nif (ocrResult.pages && Array.isArray(ocrResult.pages)) {\n  fullText = ocrResult.pages.map(page => page.markdown || '').join('\\n\\n');\n  pageCount = ocrResult.pages.length;\n} else if (ocrResult.text) {\n  fullText = ocrResult.text;\n}\n\nif (!fullText || fullText.trim() === '') {\n  fullText = 'No text extracted from document';\n}\n\nreturn [{\n  json: {\n    ocrText: fullText,\n    filename: originalData.filename,\n    pageCount: pageCount\n  }\n}];"
+      },
+      "id": "db5ab1da-7b27-466d-bc91-cc945629e0f5",
+      "name": "Format OCR Text",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1712,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "77b18573-99a8-4073-a48c-cbe36de47cd7",
+      "name": "OpenAI Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "position": [
+        1920,
+        384
+      ],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.ocrText }}",
+        "attributes": {
+          "attributes": [
+            {
+              "name": "invoice_number",
+              "description": "The invoice number or document ID"
+            },
+            {
+              "name": "invoice_date",
+              "description": "Invoice date in YYYY-MM-DD format"
+            },
+            {
+              "name": "vendor_name",
+              "description": "Vendor/supplier company name"
+            },
+            {
+              "name": "vendor_tax_id",
+              "description": "Tax ID, VAT, RFC, or business registration number"
+            },
+            {
+              "name": "subtotal",
+              "type": "number",
+              "description": "Subtotal before taxes (number only, no currency symbol)"
+            },
+            {
+              "name": "tax_rate",
+              "type": "number",
+              "description": "Tax rate percentage (e.g., 16 or 21)"
+            },
+            {
+              "name": "tax_amount",
+              "type": "number",
+              "description": "Total tax amount (number only)"
+            },
+            {
+              "name": "total_amount",
+              "type": "number",
+              "description": "Total amount including taxes (number only)"
+            },
+            {
+              "name": "currency",
+              "description": "Currency code (EUR, USD, MXN, GBP, etc.)"
+            }
+          ]
+        },
+        "options": {
+          "systemPromptTemplate": "You are an invoice data extractor. Extract the requested fields precisely from the OCR text provided. Use dots for decimal separators (not commas). Return null for any field you cannot find. Format dates as YYYY-MM-DD."
+        }
+      },
+      "id": "2b15d828-77d0-436e-9f53-27fc7d6c35fe",
+      "name": "Extract Invoice Fields",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "position": [
+        1920,
+        240
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate extracted data and assign confidence score\nconst extracted = $input.first().json;\nconst metadata = $('Format OCR Text').first().json;\n\n// Required fields for confidence calculation\nconst requiredFields = ['invoice_number', 'invoice_date', 'vendor_name', 'total_amount'];\nlet filledCount = 0;\nlet issues = [];\n\nrequiredFields.forEach(field => {\n  const value = extracted[field];\n  if (value !== null && value !== undefined && value !== '' && value !== 0) {\n    filledCount++;\n  } else {\n    issues.push(`Missing: ${field.replace('_', ' ')}`);\n  }\n});\n\n// Assign confidence level\nlet confidence, status;\nif (filledCount >= 4) {\n  confidence = 'high';\n  status = 'Processed';\n} else if (filledCount >= 2) {\n  confidence = 'medium';\n  status = 'Review';\n} else {\n  confidence = 'low';\n  status = 'Error';\n}\n\nreturn [{\n  json: {\n    invoice_number: extracted.invoice_number || '',\n    invoice_date: extracted.invoice_date || '',\n    vendor_name: extracted.vendor_name || '',\n    vendor_tax_id: extracted.vendor_tax_id || '',\n    subtotal: extracted.subtotal || 0,\n    tax_rate: extracted.tax_rate || 0,\n    tax_amount: extracted.tax_amount || 0,\n    total_amount: extracted.total_amount || 0,\n    currency: extracted.currency || '',\n    filename: metadata.filename,\n    confidence: confidence,\n    status: status,\n    issues: issues.length > 0 ? issues.join('; ') : 'None',\n    processed_at: new Date().toISOString(),\n    page_count: metadata.pageCount\n  }\n}];"
+      },
+      "id": "cc2a3137-053a-4d84-b389-088552343ff6",
+      "name": "Validate & Score",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        2208,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "value": {
+            "Pages": "={{ $json.page_count }}",
+            "Issues": "={{ $json.issues }}",
+            "Status": "={{ $json.status }}",
+            "Currency": "={{ $json.currency }}",
+            "Filename": "={{ $json.filename }}",
+            "Subtotal": "={{ $json.subtotal }}",
+            "Confidence": "={{ $json.confidence }}",
+            "Tax Amount": "={{ $json.tax_amount }}",
+            "Vendor Name": "={{ $json.vendor_name }}",
+            "Invoice Date": "={{ $json.invoice_date }}",
+            "Processed At": "={{ $json.processed_at }}",
+            "Tax Rate (%)": "={{ $json.tax_rate }}",
+            "Total Amount": "={{ $json.total_amount }}",
+            "Vendor Tax ID": "={{ $json.vendor_tax_id }}",
+            "Invoice Number": "={{ $json.invoice_number }}"
+          },
+          "mappingMode": "defineBelow"
+        },
+        "options": {}
+      },
+      "id": "400f3587-c031-408f-bf38-ff6f5b0dc2fe",
+      "name": "Save to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        2400,
+        240
+      ],
+      "typeVersion": 4.5
+    },
+    {
+      "parameters": {
+        "amount": 1
+      },
+      "id": "03173c40-9c92-47f4-8984-035540f81ccf",
+      "name": "Rate Limit",
+      "type": "n8n-nodes-base.wait",
+      "position": [
+        2544,
+        240
+      ],
+      "webhookId": "4f2fff80-896d-4046-a2a7-f2de10fb96b9",
+      "typeVersion": 1.1
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Loop": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Prepare OCR Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit": {
+      "main": [
+        [
+          {
+            "node": "Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mistral OCR": {
+      "main": [
+        [
+          {
+            "node": "Format OCR Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Files": {
+      "main": [
+        [
+          {
+            "node": "Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Invoice Fields",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Sheets": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format OCR Text": {
+      "main": [
+        [
+          {
+            "node": "Extract Invoice Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Score": {
+      "main": [
+        [
+          {
+            "node": "Save to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice Upload Form": {
+      "main": [
+        [
+          {
+            "node": "Split Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare OCR Request": {
+      "main": [
+        [
+          {
+            "node": "Mistral OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Invoice Fields": {
+      "main": [
+        [
+          {
+            "node": "Validate & Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "cb032978-85ec-406e-8bb6-308a67753797",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "hVXJlMOjj4plQpKA",
+  "tags": []
+}

@@ -1,0 +1,360 @@
+{
+  "name": "03 | Single-Entry Lead Bridge (Demo)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Single-Entry Lead Bridge\n\nRight now every new lead is typed into Pipedrive *and* AlarmMaster, and the notes drift apart from day one.\n\nHere the lead is captured once, then written to both. It also reads the enquiry and works out which systems are being asked about, which region it belongs to, and whether there is a recurring maintenance contract behind it.\n\nWatch the third lead. It is an existing client — the system spots that and links it to the account instead of creating the duplicate that costs you the pricing conversation.",
+        "height": 448,
+        "width": 400,
+        "color": 4
+      },
+      "id": "86ba7563-1184-413f-bedb-9e816e04237c",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "252ba6f8-bbfa-4011-af33-792a11d8b611",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        480,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "path": "new-lead",
+        "options": {}
+      },
+      "id": "df486fde-f07d-4886-85c7-9c235be3db88",
+      "name": "New Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        480,
+        272
+      ],
+      "webhookId": "b8e4d3f2-1c5a-4d9b-9f32-6a7c8b5d4e10"
+    },
+    {
+      "parameters": {
+        "jsCode": "// DEMO LEADS — in production these arrive on the webhook above from\n// the website form, GoHighLevel, or a missed-call handler.\n\nreturn [\n  { json: { source: 'Website form', company: 'Ellis Dental Practice', contact_name: 'Rachel Ellis',\n            email: 'rachel@ellisdental.example', phone: '+44 116 000 0101', postcode: 'LE2 7DR',\n            enquiry: 'We need a fire alarm system for a new practice, 9 staff, opening in March.' }},\n  { json: { source: 'Missed call', company: 'Vantage Storage Ltd', contact_name: 'Dean Whitcombe',\n            email: 'dean@vantagestorage.example', phone: '+44 116 000 0102', postcode: 'LE19 1SU',\n            enquiry: 'CCTV and access control for a 40 unit storage site, plus gates.' }},\n  { json: { source: 'GoHighLevel form', company: 'St Aldwyn Academy Trust', contact_name: 'Dawn Priestley',\n            email: 'facilities@staldwyn-trust.example', phone: '+44 116 000 0001', postcode: 'LE4 6TT',\n            enquiry: 'Quote for emergency lighting across two additional sites.' }}\n];\n"
+      },
+      "id": "9465e900-bd21-48d1-963d-e9025a5149ea",
+      "name": "Demo Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One record, created once. Everything else is derived from it.\n\nconst services = [\n  { key: 'Fire Alarm', words: ['fire alarm', 'fire system', 'detector'] },\n  { key: 'Intruder Alarm', words: ['intruder', 'burglar'] },\n  { key: 'CCTV', words: ['cctv', 'camera'] },\n  { key: 'Access Control (PAC)', words: ['access control', 'door entry', 'fob'] },\n  { key: 'Gates & Barriers', words: ['gate', 'barrier'] },\n  { key: 'Emergency Lighting', words: ['emergency lighting', 'emergency light'] }\n];\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  const t = (r.enquiry || '').toLowerCase();\n\n  const matched = services.filter((s) => s.words.some((w) => t.includes(w))).map((s) => s.key);\n  const area = String(r.postcode).split(' ')[0].replace(/[0-9]/g, '');\n  const region = ({ LE: 'Leicestershire', CV: 'Warwickshire', B: 'West Midlands' })[area] || 'Other';\n\n  return { json: { ...r,\n    dedupe_key: (r.email || '').toLowerCase().trim(),\n    services_requested: matched.length ? matched : ['Survey required'],\n    region: region,\n    lead_type: matched.length > 2 ? 'Multi-system install' : 'Single system',\n    maintenance_potential: matched.includes('Fire Alarm') || matched.includes('Emergency Lighting') ? 'High - recurring service contract' : 'Medium',\n    // in production this comes back from the Pipedrive search node above\n    already_exists: r.company === 'St Aldwyn Academy Trust' ? 'yes' : 'no',\n    created_at: new Date().toISOString()\n  }};\n});\n"
+      },
+      "id": "c4dd07f3-15f0-4e59-aaac-ab240de3394b",
+      "name": "Normalise and Enrich Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.pipedrive.com/v1/persons/search",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { term: $json.email } }}",
+        "options": {}
+      },
+      "id": "09047fac-e819-407a-bb3d-b4087485f3b0",
+      "name": "Search CRM for Duplicate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        160
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.already_exists }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "f738e015-c0dd-41b0-adc5-339b52b877a7",
+      "name": "Already a client",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Already a client. This is the case that costs you today —\n// the enquiry gets logged as a brand new record and nobody sees\n// that they already hold a maintenance contract with you.\n\nreturn $input.all().map((item) => ({ json: { ...item.json,\n  action: 'LINK_TO_EXISTING_ACCOUNT',\n  note: 'Existing maintenance client. Attach enquiry to the existing AlarmMaster account, do not create a duplicate.',\n  alert: 'Sales: ' + item.json.company + ' is already a contract client - price accordingly'\n}}));\n"
+      },
+      "id": "7700e557-af89-429e-a47b-6afddcc6eb87",
+      "name": "Link to Existing Account",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        48
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "988c3cbb-177f-4faa-a562-8e55dde19f0f",
+      "name": "Alert Sales",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1792,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The single-entry bridge. One inbound lead, written everywhere it needs to be,\n// with no one retyping anything.\n\nreturn $input.all().map((item) => {\n  const r = item.json;\n  return { json: { ...r,\n    crm_payload: {\n      name: r.contact_name, org: r.company, email: r.email, phone: r.phone,\n      source: r.source, services: r.services_requested, region: r.region\n    },\n    alarmmaster_payload: {\n      action: 'CREATE_PROSPECT',\n      customer_name: r.company, contact: r.contact_name,\n      email: r.email, phone: r.phone, postcode: r.postcode,\n      systems_of_interest: r.services_requested,\n      origin: 'n8n bridge - ' + r.source\n    },\n    // Route A: read/write SQL   Route B: AlarmMaster Pro API   Route C: CSV import folder\n    bridge_route: 'TO BE CONFIRMED AT DISCOVERY',\n    manual_entries_required: 0\n  }};\n});\n"
+      },
+      "id": "a15bf15e-3d39-4ddc-be99-bd124fbc2ecf",
+      "name": "Build Bridge Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.pipedrive.com/v1/persons",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.crm_payload }}",
+        "options": {}
+      },
+      "id": "08436b20-e17a-4175-88bf-780d0610ac21",
+      "name": "Create in CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        288
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://alarmmaster-bridge.internal/prospects",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.alarmmaster_payload }}",
+        "options": {}
+      },
+      "id": "9855e6de-d06d-4ee9-ad09-19efd5959428",
+      "name": "Create in AlarmMaster",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        288
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {},
+      "id": "1b49ee51-7e7c-4a70-87fe-1ec8080c475f",
+      "name": "Notify Sales Team",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2224,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Same bridge, both directions\n\nWorkflow 01 reads *from* AlarmMaster. This one writes *to* it. Whichever route we confirm at discovery — SQL, AlarmMaster Pro API, or the CSV import routine — serves both.\n\nThat is why the bridge is the first thing to settle and everything else is straightforward.",
+        "height": 240,
+        "width": 380,
+        "color": 3
+      },
+      "id": "50a3cb18-d41b-4d89-8e8e-01032f618523",
+      "name": "Bridge Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1952,
+        480
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Demo Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Leads": {
+      "main": [
+        [
+          {
+            "node": "Normalise and Enrich Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalise and Enrich Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise and Enrich Lead": {
+      "main": [
+        [
+          {
+            "node": "Search CRM for Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search CRM for Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Already a client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already a client": {
+      "main": [
+        [
+          {
+            "node": "Link to Existing Account",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Bridge Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Link to Existing Account": {
+      "main": [
+        [
+          {
+            "node": "Alert Sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Bridge Payloads": {
+      "main": [
+        [
+          {
+            "node": "Create in CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create in CRM": {
+      "main": [
+        [
+          {
+            "node": "Create in AlarmMaster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create in AlarmMaster": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "73074c99-e79a-468b-8877-7956976e9776",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "oE9wQH7q7UeSHl7A",
+  "tags": []
+}

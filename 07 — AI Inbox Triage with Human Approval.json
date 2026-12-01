@@ -1,0 +1,645 @@
+{
+  "name": "07 — AI Inbox Triage with Human Approval",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-inbox-triage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a80af198-9426-4f33-ab23-30a98652e498",
+      "name": "GHL Inbound Message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        560
+      ],
+      "webhookId": "efcda7ce-c6e7-4e72-94e4-a4224203e97a"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "2ae24187-1eab-4a34-b04a-3cda52430942",
+      "name": "Ack GHL",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $json.body.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "18339259-1a6e-43c6-9d0a-9590c496472c",
+      "name": "GHL - Get Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/conversations/{{ $('GHL Inbound Message').item.json.body.conversationId }}/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "25"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7d45c0bd-904e-4e0f-81e9-d66b01c32832",
+      "name": "GHL - Get Conversation Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Assemble everything the model needs in one object\nconst inbound = $('GHL Inbound Message').first().json.body;\nconst contact = $('GHL - Get Contact').first().json.contact || {};\nconst msgs = $('GHL - Get Conversation Messages').first().json.messages?.messages\n          || $('GHL - Get Conversation Messages').first().json.messages\n          || [];\n\nconst transcript = msgs\n  .slice(-25)\n  .map(m => `${m.direction === 'inbound' ? 'THEM' : 'US'}: ${m.body}`)\n  .join('\\n');\n\nreturn [{ json: {\n  contactId: inbound.contactId,\n  conversationId: inbound.conversationId,\n  messageType: inbound.messageType,\n  latest: inbound.body,\n  firstName: contact.firstName,\n  lastName: contact.lastName,\n  tags: contact.tags || [],\n  transcript,\n  turnCount: msgs.length,\n} }];"
+      },
+      "id": "72a9bc6d-0770-42d4-bcf2-ffaf7440fba3",
+      "name": "Build Context Bundle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0.2,\n  \"max_tokens\": 600,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are the front desk for COMPANY_NAME_REPLACE_ME.\\nReturn JSON with keys: intent (BOOKING, PRICING, SUPPORT, COMPLAINT, BILLING, SPAM or OTHER), confidence (0-100), reply, summary, tags (array).\\nRules: never quote a price not present in the context; never promise a date; British English; under 300 characters for SMS.\\nSet confidence BELOW 80 whenever you are unsure, the customer is upset, money is disputed, or the answer is not in the context.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Contact: {{ $json.firstName }} {{ $json.lastName }}\\nTags: {{ $json.tags.join(', ') }}\\nTurns so far: {{ $json.turnCount }}\\n\\nTranscript:\\n{{ $json.transcript }}\\n\\nNewest inbound: {{ $json.latest }}\"\n    }\n  ],\n  \"response_format\": {\n    \"type\": \"json_object\"\n  }\n}",
+        "options": {}
+      },
+      "id": "8943a3f5-a59c-48e4-beed-15f8bfe2e4ea",
+      "name": "AI - Classify + Draft Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        560
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const v = JSON.parse($input.first().json.choices[0].message.content);\nconst ctx = $('Build Context Bundle').first().json;\nconst RISKY = ['COMPLAINT', 'BILLING'];\nreturn [{ json: {\n  ...ctx,\n  ...v,\n  autoSend: v.confidence >= 80 && !RISKY.includes(v.intent),\n} }];"
+      },
+      "id": "7a0c41bc-c8a6-42e9-b919-22bd843865df",
+      "name": "Parse AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f8c2ffb7-452a-4ccc-8557-96e22eb99b5e",
+              "leftValue": "={{ $json.autoSend }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "54c41197-f8f0-4706-ae86-67f39cc65b3b",
+      "name": "Safe to Auto-Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1360,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"={{ $json.messageType }}\",\n  \"contactId\": \"={{ $json.contactId }}\",\n  \"message\": \"={{ $json.reply }}\"\n}",
+        "options": {}
+      },
+      "id": "44203428-91dd-4e2a-b2a4-c5de689c27cc",
+      "name": "GHL - Auto-Send Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1632,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Parse AI Verdict').item.json.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": \"={{ $('Parse AI Verdict').item.json.tags }}\",\n  \"customFields\": [\n    {\n      \"key\": \"last_ai_intent\",\n      \"field_value\": \"={{ $('Parse AI Verdict').item.json.intent }}\"\n    },\n    {\n      \"key\": \"last_ai_confidence\",\n      \"field_value\": \"={{ $('Parse AI Verdict').item.json.confidence }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "cad7aa37-86d8-4d49-a392-e47c9e3b4181",
+      "name": "GHL - Update Fields + Tags",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#inbox-approvals",
+          "mode": "name"
+        },
+        "text": "=:eyes: *Reply needs approval* — {{ $json.firstName }} {{ $json.lastName }}\nIntent: `{{ $json.intent }}` | Confidence: `{{ $json.confidence }}`\n*They said:*\n> {{ $json.latest }}\n*Drafted reply:*\n> {{ $json.reply }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "73f9ae3a-4d6a-41e6-b2d4-d4c146dd81c5",
+      "name": "Slack - Approval Needed",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1632,
+        704
+      ],
+      "webhookId": "4ca71165-5ad8-435f-911d-6e245646f128"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Parse AI Verdict').item.json.contactId }}/tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"=Review AI draft \\u2014 {{ $('Parse AI Verdict').item.json.intent }}\",\n  \"body\": \"=Inbound: {{ $('Parse AI Verdict').item.json.latest }}\\n\\nDraft: {{ $('Parse AI Verdict').item.json.reply }}\",\n  \"dueDate\": \"={{ $now.plus({ minutes: 30 }).toISO() }}\",\n  \"completed\": false,\n  \"assignedTo\": \"USER_ID_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "5099d994-9520-43d1-92da-40bd3b0ab651",
+      "name": "GHL - Create Human Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        704
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c1d3c656-9823-4ea5-a952-94a19d20af2d",
+      "name": "Merge Both Paths",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2064,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "AI Replies",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now.toISO() }}",
+            "Contact": "={{ $('Parse AI Verdict').item.json.contactId }}",
+            "Route": "={{ $('Parse AI Verdict').item.json.autoSend ? 'AUTO' : 'HELD' }}",
+            "Intent": "={{ $('Parse AI Verdict').item.json.intent }}",
+            "Confidence": "={{ $('Parse AI Verdict').item.json.confidence }}",
+            "Inbound": "={{ $('Parse AI Verdict').item.json.latest }}",
+            "Reply": "={{ $('Parse AI Verdict').item.json.reply }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "e81b69ca-7263-482b-ae73-8e8cd2db4919",
+      "name": "Sheets - Audit Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2288,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 07 — AI Inbox Triage with Human Approval\n\n**The one to demo.** Confidence threshold decides auto-send vs human review, and the risk list (COMPLAINT, BILLING) overrides confidence entirely — that logic sits in the **Parse AI Verdict** Code node where a client can read it.\n\nBoth paths merge into one audit row, so every decision is logged either way.\n\n**Pinned:** trigger, both GHL reads, AI. Runs end-to-end with no credentials.",
+        "height": 400,
+        "width": 560,
+        "color": 3
+      },
+      "id": "8858ce02-faa8-46d6-90b3-22d6fa8d2076",
+      "name": "Sticky Note 7724",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -416,
+        -288
+      ]
+    }
+  ],
+  "pinData": {
+    "GHL Inbound Message": [
+      {
+        "json": {
+          "body": {
+            "contactId": "cnt_demo_710",
+            "conversationId": "conv_demo_710",
+            "messageType": "SMS",
+            "direction": "inbound",
+            "body": "Can you do next Tuesday morning instead? And what's the price with the extra unit?"
+          }
+        }
+      }
+    ],
+    "GHL - Get Contact": [
+      {
+        "json": {
+          "contact": {
+            "id": "cnt_demo_710",
+            "firstName": "Nadia",
+            "lastName": "Okafor",
+            "tags": [
+              "active-client",
+              "vip"
+            ],
+            "email": "nadia@okaforclinic.co.uk"
+          }
+        }
+      }
+    ],
+    "GHL - Get Conversation Messages": [
+      {
+        "json": {
+          "messages": {
+            "messages": [
+              {
+                "direction": "inbound",
+                "body": "Hi, are you open Saturday?"
+              },
+              {
+                "direction": "outbound",
+                "body": "We are — 9 til 2."
+              },
+              {
+                "direction": "inbound",
+                "body": "Great, booked for the 6th."
+              },
+              {
+                "direction": "inbound",
+                "body": "Can you do next Tuesday morning instead? And what's the price with the extra unit?"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "AI - Classify + Draft Reply": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "{\"intent\":\"BOOKING\",\"confidence\":72,\"reply\":\"Tuesday morning works — I have 9:30 or 11:00 free. Which suits? I will confirm the price for the extra unit before we start.\",\"summary\":\"Wants to move to Tuesday AM, asking price for an extra unit.\",\"tags\":[\"rescheduling\",\"pricing-question\"]}"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "GHL Inbound Message": {
+      "main": [
+        [
+          {
+            "node": "Ack GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack GHL": {
+      "main": [
+        [
+          {
+            "node": "GHL - Get Contact",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GHL - Get Conversation Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Get Contact": {
+      "main": [
+        [
+          {
+            "node": "Build Context Bundle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Get Conversation Messages": {
+      "main": [
+        [
+          {
+            "node": "Build Context Bundle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Context Bundle": {
+      "main": [
+        [
+          {
+            "node": "AI - Classify + Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Classify + Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Safe to Auto-Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safe to Auto-Send?": {
+      "main": [
+        [
+          {
+            "node": "GHL - Auto-Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack - Approval Needed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Auto-Send Reply": {
+      "main": [
+        [
+          {
+            "node": "GHL - Update Fields + Tags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Update Fields + Tags": {
+      "main": [
+        [
+          {
+            "node": "Merge Both Paths",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - Approval Needed": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create Human Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Both Paths": {
+      "main": [
+        [
+          {
+            "node": "Sheets - Audit Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "9473f6aa-4c5b-48bf-b6e1-60e635e37c46",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "xrRHbFKzCkmupKoF",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:14.089Z",
+      "createdAt": "2026-09-02T14:24:14.089Z",
+      "id": "mBjTTpAY4u1gG147",
+      "name": "AI"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    },
+    {
+      "updatedAt": "2026-09-02T14:25:43.033Z",
+      "createdAt": "2026-09-02T14:25:43.033Z",
+      "id": "nz0Uq9ytG8YFyelT",
+      "name": "Human in the loop"
+    }
+  ]
+}

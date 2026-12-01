@@ -1,0 +1,5610 @@
+{
+  "name": "Solar Company Follow-up Automation (DEMO)",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "stage_id": 4
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        6256,
+        9168
+      ],
+      "id": "930dbbb3-480a-4ed2-b544-d53d0cfc8b5a",
+      "name": "Get many deals"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "id",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        6480,
+        9168
+      ],
+      "id": "d1d882f4-4d82-48aa-abb5-eae80a7517f7",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c3d73bd3-8667-494e-ab40-3dbd28cba381",
+              "leftValue": "={{ $json.person_id.phone[0].value}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6928,
+        9072
+      ],
+      "id": "9fcbef8a-88e8-4c90-b9f0-bd8118dbb3e5",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "122af7af-5113-42b7-98dc-40c933745dc2",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "open",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6704,
+        9168
+      ],
+      "id": "1ae6bbba-c55d-456a-b48b-cc1511b60108",
+      "name": "If1"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        6928,
+        9264
+      ],
+      "id": "a0ab13c9-92dc-4d57-9d4e-647c4a8fcebc",
+      "name": "No Operation, do nothing1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1057ec96-a331-493c-b5a7-0af28e8688c7",
+              "name": "pipedrive_deal_id",
+              "value": "={{ $('Split Out').item.json.id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {
+          "ignoreConversionErrors": true
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7600,
+        8880
+      ],
+      "id": "9af6a1da-d585-43c1-a4e0-66bd7bd267ce",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.pipedrive_deal_id }}",
+        "updateFields": {
+          "stage_id": 7
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        7824,
+        8880
+      ],
+      "id": "e88f22c8-31b3-425f-9c8b-8bad2aa67f37",
+      "name": "Update a deal"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.pipedrive_deal_id }}",
+        "updateFields": {
+          "stage_id": 3
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        7376,
+        9264
+      ],
+      "id": "0015a902-80ae-4cd1-a2b5-7722e9d78985",
+      "name": "Update a deal1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1057ec96-a331-493c-b5a7-0af28e8688c7",
+              "name": "pipedrive_deal_id",
+              "value": "={{ $('Split Out').item.json.id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {
+          "ignoreConversionErrors": true
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7152,
+        9264
+      ],
+      "id": "f93188bc-06e9-43ba-bfbb-7e3c31b59dc8",
+      "name": "Edit Fields1"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "filters": {
+          "stage_id": 1
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        3824,
+        9264
+      ],
+      "id": "4c2fab77-2278-472c-b1f4-87a027a5bb5e",
+      "name": "Get many deals1"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "id",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        4048,
+        9264
+      ],
+      "id": "c90f31d7-bb6d-4f31-9088-c461ee87bce2",
+      "name": "Split Out1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c3d73bd3-8667-494e-ab40-3dbd28cba381",
+              "leftValue": "={{ $json.person_id.phone[0].value}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4496,
+        9168
+      ],
+      "id": "1e2b6b77-2955-46c0-9b5a-ebcf59b9a3fb",
+      "name": "If2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "122af7af-5113-42b7-98dc-40c933745dc2",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "open",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4272,
+        9264
+      ],
+      "id": "d8b0b3ee-8bc5-4bd3-8bd7-eb05651d6a2f",
+      "name": "If3"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4496,
+        9360
+      ],
+      "id": "fe695ada-ac9b-44e0-84df-acb9d57adf26",
+      "name": "No Operation, do nothing"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $('Get many deals1').item.json.id }}",
+        "updateFields": {
+          "stage_id": 4
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        5168,
+        9072
+      ],
+      "id": "8f6cbd67-f5be-426e-a3ac-ce16ea96b3c2",
+      "name": "Update a deal2"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4720,
+        9264
+      ],
+      "id": "ead03c77-9565-49fc-b8bd-29a0809c576b",
+      "name": "No Operation, do nothing2"
+    },
+    {
+      "parameters": {
+        "from": "+447418372871",
+        "to": "={{ $json.person_id.phone[0].value.replace(/^\\+/, '').replace(/^0/, '44') }}",
+        "message": "=Hi {{ $json.person_id.name.split(' ')[0] }},this is InstaSolar reaching out about your solar enquiry. We'd love to help reduce your energy bills. Reply YES to book a free survey or call us on +447418372871. Reply STOP to opt out.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.vonage",
+      "typeVersion": 1,
+      "position": [
+        4720,
+        9072
+      ],
+      "id": "4e90ee8b-20ac-4a9f-b9bf-b9bc22ecfffc",
+      "name": "Send an SMS"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "2fd42d37-2117-4a36-997f-733317181de9",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        3504,
+        9744
+      ],
+      "id": "596b12e3-cd7a-4a9c-8fd0-120070238150",
+      "name": "Webhook",
+      "webhookId": "2fd42d37-2117-4a36-997f-733317181de9"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a57e78da-8d4c-49d8-b239-294f5b53b718",
+              "leftValue": "={{ $('Edit Fields2').item.json.reply }}",
+              "rightValue": "=YES",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4848,
+        9600
+      ],
+      "id": "a6659144-0b8d-40f7-8607-414c8ca60633",
+      "name": "If4"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a57e78da-8d4c-49d8-b239-294f5b53b718",
+              "leftValue": "={{ $('Edit Fields2').item.json.reply }}",
+              "rightValue": "STOP",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4848,
+        9904
+      ],
+      "id": "6a09adea-cc53-427c-83c6-2d53a5b946a8",
+      "name": "If5"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "22be5442-4d8c-49e7-8162-bc2456460310",
+              "name": "reply",
+              "value": "={{ $json.body.text.toUpperCase().trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "ac83d542-2f6c-402a-9353-0a5ccc2c7201",
+              "name": "from_number",
+              "value": "={{$json.body.from }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3728,
+        9744
+      ],
+      "id": "3657789c-f578-4f3c-8a81-d24c24940319",
+      "name": "Edit Fields2"
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "search",
+        "returnAll": true,
+        "term": "={{ $json.local_number }}",
+        "additionalFields": {
+          "exactMatch": true
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        4176,
+        9744
+      ],
+      "id": "6522186a-1780-4a69-afba-6922a474997e",
+      "name": "Search a person",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const from = $input.item.json.from_number;\nconst stripped = from.replace(/^0+/, '');\nconst normalised = '+' + stripped;\nconst localFormat = '0' + stripped.slice(2);\n\nreturn [{\n  json: {\n    ...$input.item.json,\n    normalised_number: normalised,\n    local_number: localFormat\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3952,
+        9744
+      ],
+      "id": "ce951bb4-08ce-468d-bfea-9a8ba82e1eab",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.pipedrive.com/v1/persons/{{ $('Search a person').item.json.item.id }}/deals?api_token=f98acf052a9bcedaaa265501c9fbbd70430b4893",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4400,
+        9744
+      ],
+      "id": "93660ffb-53bb-48d9-88f0-facaa431ebdf",
+      "name": "HTTP Request2"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c65c2b54-ffd4-4316-aba5-9898a2f3265e",
+              "name": "deal_id",
+              "value": "={{ $json.data[0].id }}",
+              "type": "string"
+            },
+            {
+              "id": "074cd940-347a-401e-8aee-d92994f52f82",
+              "name": "deal_stage",
+              "value": "={{ $json.data[0].stage_id }}",
+              "type": "string"
+            },
+            {
+              "id": "d832a176-6a01-4521-9338-7454bb1a9ffe",
+              "name": "person_name",
+              "value": "={{ $json.data[0].person_id.name }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {
+          "ignoreConversionErrors": true
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4624,
+        9744
+      ],
+      "id": "4b2a8c76-ac78-412c-a910-08d0a4977f49",
+      "name": "Edit Fields3"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a friendly assistant for InstaSolar, a solar panel \ninstallation company in Leicester.\n\nA customer has just replied YES to book a free solar survey.\n\nSend them ONE short SMS message that:\n1. Thanks them for their interest\n2. Tells them they will receive an email shortly with a \n   booking link to choose their preferred time\n3. Is warm and professional\n4. Is under 160 characters\n5. Signs off as InstaSolar\n\nDo not ask any questions. Do not offer time slots. \nJust send the thank you message and mention the email.",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        5072,
+        9504
+      ],
+      "id": "d779f85d-d617-4e7f-955a-1a0db59a64b0",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        5152,
+        9728
+      ],
+      "id": "4550f55c-c9dc-4458-b786-8916e35eb0eb",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "from": "+447418372871",
+        "to": "={{ $('Edit Fields2').item.json.from_number }}",
+        "message": "={{ $json.output}}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.vonage",
+      "typeVersion": 1,
+      "position": [
+        5424,
+        9600
+      ],
+      "id": "440ff505-e1cc-4712-9756-5435ce169c5a",
+      "name": "Send an SMS1"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('HTTP Request2').item.json.data[0].person_id.email[0].value }}",
+        "subject": "Book your Survey Now",
+        "message": "=<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f5f5f0;padding:32px 16px}.wrap{max-width:580px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08)}.header{background:#1B4332;padding:40px 32px;text-align:center}.logo{color:#fff;font-size:26px;font-weight:700;letter-spacing:3px}.logo span{color:#F59E0B}.tagline{color:#95D5B2;font-size:12px;margin-top:6px;letter-spacing:2px}.hero{background:#F59E0B;padding:28px 32px;text-align:center}.hero-text{color:#fff;font-size:22px;font-weight:700;line-height:1.3}.body{padding:36px}.greeting{font-size:16px;color:#111;margin-bottom:16px;font-weight:600}p{font-size:14px;color:#555;line-height:1.8;margin-bottom:16px}.steps{margin:24px 0}.step{display:flex;align-items:flex-start;gap:14px;margin-bottom:16px}.step-num{background:#1B4332;color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;flex-shrink:0;margin-top:2px}.step-text{font-size:14px;color:#374151;line-height:1.6}.step-text strong{color:#111}.cta-wrap{text-align:center;margin:28px 0}.cta{display:inline-block;background:#F59E0B;color:#fff;text-decoration:none;padding:16px 40px;border-radius:8px;font-size:16px;font-weight:700;letter-spacing:0.5px}.note{background:#EAF3DE;border-left:3px solid #1B4332;border-radius:0 8px 8px 0;padding:14px 16px;margin:20px 0;font-size:13px;color:#374151;line-height:1.7}.divider{height:1px;background:#f0f0f0;margin:24px 0}.sig{font-size:14px;color:#333;line-height:1.9}.sig strong{color:#111}.footer{background:#f5f5f0;padding:24px 32px;text-align:center}.footer p{font-size:11px;color:#aaa;line-height:1.8}</style></head><body><div class=\"wrap\">\n\n<div class=\"header\">\n<div class=\"logo\">INSTA<span>SOLAR</span></div>\n<div class=\"tagline\">CLEAN ENERGY FOR EVERYONE</div>\n</div>\n\n<div class=\"hero\">\n<div class=\"hero-text\">Your Free Solar Survey<br>is One Click Away</div>\n</div>\n\n<div class=\"body\">\n<p class=\"greeting\">Hi {{ $('HTTP Request2').item.json.data[0].person_id.name.split(' ')[0] }},</p>\n\n<p>Thank you for your interest in solar energy — you're one step closer to reducing your energy bills and carbon footprint. We'd love to visit your property and give you a completely free, no-obligation survey.</p>\n\n<p>Here's what happens next:</p>\n\n<div class=\"steps\">\n<div class=\"step\">\n<div class=\"step-num\">1</div>\n<div class=\"step-text\"><strong>Book your slot</strong> — Use the button below to choose a time that works for you. It takes under 2 minutes.</div>\n</div>\n<div class=\"step\">\n<div class=\"step-num\">2</div>\n<div class=\"step-text\"><strong>We visit your property</strong> — One of our MCS-certified engineers will assess your roof and energy usage.</div>\n</div>\n<div class=\"step\">\n<div class=\"step-num\">3</div>\n<div class=\"step-text\"><strong>You get a tailored quote</strong> — A detailed quote based on your exact property, with no pressure and no obligation.</div>\n</div>\n</div>\n\n<div class=\"cta-wrap\">\n<a href=\"https://calendly.com/yshah1807/new-meeting\" class=\"cta\">Book Your Free Survey →</a>\n</div>\n\n<div class=\"note\">The survey is completely free and takes approximately 1 hour. Our engineer will assess your roof direction, shading, energy usage and recommend the best system for your home.</div>\n\n<div class=\"divider\"></div>\n\n<p>If you have any questions before your survey, feel free to reply to this email or call us directly. We're always happy to help.</p>\n\n<div class=\"sig\">\nKind regards,<br>\n<strong>The InstaSolar Team</strong><br>\n<span style=\"color:#aaa;font-size:12px\">instasolar.co.uk &nbsp;|&nbsp; info@instasolar.co.uk &nbsp;|&nbsp; 07418 372871</span>\n</div>\n</div>\n\n<div class=\"footer\">\n<p>You received this email because you enquired about solar panels with InstaSolar.<br>\n© 2026 InstaSolar. All rights reserved. &nbsp;|&nbsp; Leicester, East Midlands</p>\n</div>\n\n</div></body></html>\n",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "InstaSolar"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        5648,
+        9600
+      ],
+      "id": "c93c17c6-cf94-4899-832e-91866984be08",
+      "name": "Send a message",
+      "webhookId": "7f2ef51d-50f0-4d86-af65-730c1b8f8248"
+    },
+    {
+      "parameters": {
+        "entity": "deal"
+      },
+      "type": "n8n-nodes-base.pipedriveTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        9264
+      ],
+      "id": "7d1eb6c7-cab7-4864-8832-2328f0ae0ee9",
+      "name": "Pipedrive Trigger",
+      "webhookId": "8e5eeee4-55dd-4904-b0dd-925cb893f25d"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "calendarId": {
+          "__rl": true,
+          "value": "yshah1807@gmail.com",
+          "mode": "list",
+          "cachedResultName": "yshah1807@gmail.com"
+        },
+        "triggerOn": "eventCreated",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        4496,
+        10224
+      ],
+      "id": "0389032b-2ada-4aa1-aad7-5769be171dac",
+      "name": "Google Calendar Trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "31a61ecf-572e-4a5b-95ed-95b1c2d62fd7",
+              "name": "customer_email",
+              "value": "={{ $json.attendees[1].email }}",
+              "type": "string"
+            },
+            {
+              "id": "7130c5aa-eeef-4f82-acc7-f8493d14d14f",
+              "name": "event_start",
+              "value": "={{ $json.start.dateTime }}",
+              "type": "string"
+            },
+            {
+              "id": "f065ee79-3796-406a-897f-8a5912b84d0f",
+              "name": "event_summary",
+              "value": "={{ $json.summary }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4720,
+        10224
+      ],
+      "id": "a300b6fa-1f6e-499f-9d18-cfd582bae72c",
+      "name": "Edit Fields4"
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "search",
+        "term": "={{ $json.customer_email }}",
+        "additionalFields": {
+          "exactMatch": true,
+          "fields": ""
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        4944,
+        10224
+      ],
+      "id": "a1b90e6e-6c6f-4dc0-b884-658b1c59326b",
+      "name": "Search a person1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ parseInt($json.deal_id) }}",
+        "updateFields": {
+          "stage_id": 5
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        5840,
+        10224
+      ],
+      "id": "207434a8-2d17-4619-b449-217e3fb099e5",
+      "name": "Update a deal3"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.pipedrive.com/v1/persons/{{ $json.person_id }}/deals?api_token=f98acf052a9bcedaaa265501c9fbbd70430b4893",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5392,
+        10224
+      ],
+      "id": "c51ed6ae-3ac0-46b4-af0b-79a10f1d2acd",
+      "name": "HTTP Request3"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f065ee79-3796-406a-897f-8a5912b84d0f",
+              "name": "person_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "31a61ecf-572e-4a5b-95ed-95b1c2d62fd7",
+              "name": "customer_email",
+              "value": "={{ $('Edit Fields4').item.json.customer_email }}",
+              "type": "string"
+            },
+            {
+              "id": "7130c5aa-eeef-4f82-acc7-f8493d14d14f",
+              "name": "event_start",
+              "value": "={{ $('Edit Fields4').item.json.event_start }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5168,
+        10224
+      ],
+      "id": "a92474c9-1722-495b-8c63-c6823026c55c",
+      "name": "Edit Fields5"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "325a6be3-a83d-4728-9a2c-ce48cec46ef1",
+              "name": "deal_id",
+              "value": "={{ $json.data[0].id }}",
+              "type": "string"
+            },
+            {
+              "id": "d770ad91-0c04-416a-947e-e87a72ad95a7",
+              "name": "person_name",
+              "value": "={{ $json.data[0].person_id.name }}",
+              "type": "string"
+            },
+            {
+              "id": "c0135fee-3fa9-4391-b9f4-1a3300bbb9b9",
+              "name": "person_email",
+              "value": "={{ $json.data[0].person_id.email[0].value }}",
+              "type": "string"
+            },
+            {
+              "id": "e13d846a-8afd-4269-99f6-0cd8821241ca",
+              "name": "event_start",
+              "value": "={{ $('Edit Fields4').item.json.event_start }}",
+              "type": "string"
+            },
+            {
+              "id": "0a04cbb2-db4e-42b9-b031-9867c9fee01b",
+              "name": "person_phone",
+              "value": "={{ $json.data[0].person_id.phone[0].value.replace(/^\\+/, '').replace(/^0/, '44') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5616,
+        10224
+      ],
+      "id": "7c668a3e-adfe-4978-bb0e-d5f322693d3b",
+      "name": "Edit Fields6"
+    },
+    {
+      "parameters": {
+        "resource": "note",
+        "content": "=Survey booked for {{ $('Edit Fields6').item.json.event_start }} via Calendly",
+        "additionalFields": {
+          "deal_id": "={{ $('Edit Fields6').item.json.deal_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        6064,
+        10224
+      ],
+      "id": "3d2ddb90-0871-4c73-86dc-3b8c22d68572",
+      "name": "Create a note"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Edit Fields6').item.json.person_email }}",
+        "subject": "Booking Confirmation",
+        "message": "=<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f5f5f0;padding:32px 16px}.wrap{max-width:580px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08)}.header{background:#1B4332;padding:40px 32px;text-align:center}.logo{color:#fff;font-size:26px;font-weight:700;letter-spacing:3px}.logo span{color:#F59E0B}.tagline{color:#95D5B2;font-size:12px;margin-top:6px;letter-spacing:2px}.hero{background:#F59E0B;padding:24px 32px;text-align:center}.hero-text{color:#fff;font-size:20px;font-weight:700}.body{padding:36px}.greeting{font-size:16px;color:#111;margin-bottom:16px;font-weight:600}p{font-size:14px;color:#555;line-height:1.8;margin-bottom:16px}.confirm-box{background:#EAF3DE;border-radius:8px;padding:20px;margin:20px 0}.confirm-title{font-size:13px;font-weight:600;color:#1B4332;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px}.confirm-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #d4e6c3;font-size:14px}.confirm-row:last-child{border-bottom:none}.confirm-label{color:#6B7280;font-weight:500}.confirm-value{color:#111;font-weight:600}.steps{margin:24px 0}.step{display:flex;align-items:flex-start;gap:14px;margin-bottom:14px}.step-num{background:#1B4332;color:#fff;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0;margin-top:2px}.step-text{font-size:13px;color:#374151;line-height:1.6}.note{background:#fffbf0;border:1px solid #F59E0B;border-radius:8px;padding:14px 16px;margin:20px 0;font-size:13px;color:#854F0B;line-height:1.7}.sig{font-size:14px;color:#333;margin-top:20px;line-height:1.9}.footer{background:#f5f5f0;padding:24px 32px;text-align:center}.footer p{font-size:11px;color:#aaa;line-height:1.8}</style></head><body><div class=\"wrap\"><div class=\"header\"><div class=\"logo\">INSTA<span>SOLAR</span></div><div class=\"tagline\">CLEAN ENERGY FOR EVERYONE</div></div><div class=\"hero\"><div class=\"hero-text\">✓ Survey Confirmed</div></div><div class=\"body\"><p class=\"greeting\">Hi {{ $('Edit Fields6').item.json.person_name.split(' ')[0] }},</p><p>Great news — your free solar survey with InstaSolar is confirmed! We're looking forward to visiting your property and helping you make the switch to clean energy.</p><div class=\"confirm-box\"><div class=\"confirm-title\">Your Booking Details</div><div class=\"confirm-row\"><span class=\"confirm-label\">Date & Time</span><span class=\"confirm-value\">{{ new Date($('Edit Fields6').item.json.event_start).toLocaleString('en-GB', {weekday:'long', year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Europe/London'}) }}</span></div><div class=\"confirm-row\"><span class=\"confirm-label\">Duration</span><span class=\"confirm-value\">Approximately 1 hour</span></div><div class=\"confirm-row\"><span class=\"confirm-label\">Type</span><span class=\"confirm-value\">Free Solar Survey</span></div><div class=\"confirm-row\"><span class=\"confirm-label\">Location</span><span class=\"confirm-value\">Your property</span></div></div><p>Here's what to expect on the day:</p><div class=\"steps\"><div class=\"step\"><div class=\"step-num\">1</div><div class=\"step-text\">Our engineer will call you 30 minutes before arrival to confirm they're on their way.</div></div><div class=\"step\"><div class=\"step-num\">2</div><div class=\"step-text\">They'll assess your roof, energy usage and discuss the best solar system for your home.</div></div><div class=\"step\"><div class=\"step-num\">3</div><div class=\"step-text\">You'll receive a detailed quote within 24 hours of the survey — completely free, no obligation.</div></div></div><div class=\"note\">Need to reschedule? No problem — simply reply to this email or call us on 07418 372871 and we'll sort it out.</div><div class=\"sig\">See you soon,<br><strong>The InstaSolar Team</strong><br><span style=\"color:#aaa;font-size:12px\">instasolar.co.uk &nbsp;|&nbsp; info@instasolar.co.uk &nbsp;|&nbsp; 07418 372871</span></div></div><div class=\"footer\"><p>© 2026 InstaSolar. All rights reserved. &nbsp;|&nbsp; Leicester, East Midlands</p></div></div></body></html>",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "InstaSolar"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        6288,
+        10224
+      ],
+      "id": "706043f3-dcf6-4a0e-9627-bcaece6b2ab5",
+      "name": "Send a message1",
+      "webhookId": "47dc14cd-9088-4d29-b7dd-4c341e8c1314"
+    },
+    {
+      "parameters": {
+        "from": "+447418372871",
+        "to": "={{ $('Edit Fields6').item.json.person_phone }}",
+        "message": "=Hi {{ $('Edit Fields6').item.json.person_name.split(' ')[0] }}! Your InstaSolar survey is confirmed. Check your email for full details. See you soon! — InstaSolar",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.vonage",
+      "typeVersion": 1,
+      "position": [
+        6512,
+        10224
+      ],
+      "id": "98db9186-41b5-4894-a977-213bddecb8f1",
+      "name": "Send an SMS2"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.deal_id}}",
+        "updateFields": {
+          "stage_id": 6
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        5136,
+        9904
+      ],
+      "id": "88be6a0f-ff16-4e8e-8ff0-af9483a025eb",
+      "name": "Update a deal4",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $('Get many deals1').item.json.id }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "86c525d79ff2993e25438b06391f5ec5ee8815b0",
+                "value": "={{ new Date().toISOString() }}"
+              },
+              {
+                "name": "15ec5d9e678da5d7588195544b6c44433d78a991",
+                "value": "false"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        4944,
+        9072
+      ],
+      "id": "25705398-5c97-42ac-bdf4-c3b3e113f040",
+      "name": "Update a deal5"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $('HTTP Request2').item.json.data[0].id }}",
+        "updateFields": {
+          "customProperties": {
+            "property": [
+              {
+                "name": "15ec5d9e678da5d7588195544b6c44433d78a991",
+                "value": "true"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        5872,
+        9600
+      ],
+      "id": "b047a9bf-2cfa-4dc6-8298-bcae928f0563",
+      "name": "Update a deal6"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "984e3713-c11c-4e86-ba1c-01bd1ec64c16",
+              "leftValue": "={{ $json['15ec5d9e678da5d7588195544b6c44433d78a991'] }}",
+              "rightValue": "false",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "c54c5a1a-a517-469d-8014-41f8877bafba",
+              "leftValue": "={{ new Date() - new Date($json['86c525d79ff2993e25438b06391f5ec5ee8815b0']) > 60000 }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        7152,
+        8976
+      ],
+      "id": "6d3a31be-12ed-4fac-90e5-a520dbf93bb9",
+      "name": "If6"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        7376,
+        9072
+      ],
+      "id": "a97a2b3e-8eac-4330-86d6-dfa02ac2b5eb",
+      "name": "No Operation, do nothing3"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        6032,
+        9168
+      ],
+      "id": "9867c646-1566-4221-ab19-690489bd2bdf",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/retell-callback",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        6416,
+        9648
+      ],
+      "id": "6a381cda-0279-4830-a6f4-d07f50d4e6c5",
+      "name": "Webhook1",
+      "webhookId": "2fd42d37-2117-4a36-997f-733317181de9"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e429fd0a-ff83-4f1d-8f4d-9c97c591c75d",
+              "leftValue": "={{ $json.body.call.call_analysis.call_summary }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "1d9b7280-94fb-481d-a9f1-0ba4ea0a1b79",
+              "leftValue": "={{ $json.body.call.call_analysis.call_successful }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "3abb86f5-65d1-4681-aa2a-3f51f40cb716",
+              "leftValue": "={{ $json.body.call.call_analysis.user_sentiment }}",
+              "rightValue": "Positive",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6640,
+        9648
+      ],
+      "id": "fa26679e-ca1e-46d2-a4f1-7d837efaeb71",
+      "name": "If7"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Get many deals2').item.json.person_id.email[0].value }}",
+        "subject": "Book your Survey Now",
+        "message": "=<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f5f5f0;padding:32px 16px}.wrap{max-width:580px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08)}.header{background:#1B4332;padding:40px 32px;text-align:center}.logo{color:#fff;font-size:26px;font-weight:700;letter-spacing:3px}.logo span{color:#F59E0B}.tagline{color:#95D5B2;font-size:12px;margin-top:6px;letter-spacing:2px}.hero{background:#F59E0B;padding:28px 32px;text-align:center}.hero-text{color:#fff;font-size:22px;font-weight:700;line-height:1.3}.body{padding:36px}.greeting{font-size:16px;color:#111;margin-bottom:16px;font-weight:600}p{font-size:14px;color:#555;line-height:1.8;margin-bottom:16px}.steps{margin:24px 0}.step{display:flex;align-items:flex-start;gap:14px;margin-bottom:16px}.step-num{background:#1B4332;color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;flex-shrink:0;margin-top:2px}.step-text{font-size:14px;color:#374151;line-height:1.6}.step-text strong{color:#111}.cta-wrap{text-align:center;margin:28px 0}.cta{display:inline-block;background:#F59E0B;color:#fff;text-decoration:none;padding:16px 40px;border-radius:8px;font-size:16px;font-weight:700;letter-spacing:0.5px}.note{background:#EAF3DE;border-left:3px solid #1B4332;border-radius:0 8px 8px 0;padding:14px 16px;margin:20px 0;font-size:13px;color:#374151;line-height:1.7}.divider{height:1px;background:#f0f0f0;margin:24px 0}.sig{font-size:14px;color:#333;line-height:1.9}.sig strong{color:#111}.footer{background:#f5f5f0;padding:24px 32px;text-align:center}.footer p{font-size:11px;color:#aaa;line-height:1.8}</style></head><body><div class=\"wrap\">\n\n<div class=\"header\">\n<div class=\"logo\">INSTA<span>SOLAR</span></div>\n<div class=\"tagline\">CLEAN ENERGY FOR EVERYONE</div>\n</div>\n\n<div class=\"hero\">\n<div class=\"hero-text\">Your Free Solar Survey<br>is One Click Away</div>\n</div>\n\n<div class=\"body\">\n<p class=\"greeting\">Hi {{ $('Get many deals2').item.json.person_id.email[0].value }},</p>\n\n<p>Thank you for your interest in solar energy — you're one step closer to reducing your energy bills and carbon footprint. We'd love to visit your property and give you a completely free, no-obligation survey.</p>\n\n<p>Here's what happens next:</p>\n\n<div class=\"steps\">\n<div class=\"step\">\n<div class=\"step-num\">1</div>\n<div class=\"step-text\"><strong>Book your slot</strong> — Use the button below to choose a time that works for you. It takes under 2 minutes.</div>\n</div>\n<div class=\"step\">\n<div class=\"step-num\">2</div>\n<div class=\"step-text\"><strong>We visit your property</strong> — One of our MCS-certified engineers will assess your roof and energy usage.</div>\n</div>\n<div class=\"step\">\n<div class=\"step-num\">3</div>\n<div class=\"step-text\"><strong>You get a tailored quote</strong> — A detailed quote based on your exact property, with no pressure and no obligation.</div>\n</div>\n</div>\n\n<div class=\"cta-wrap\">\n<a href=\"https://calendly.com/yshah1807/new-meeting\" class=\"cta\">Book Your Free Survey →</a>\n</div>\n\n<div class=\"note\">The survey is completely free and takes approximately 1 hour. Our engineer will assess your roof direction, shading, energy usage and recommend the best system for your home.</div>\n\n<div class=\"divider\"></div>\n\n<p>If you have any questions before your survey, feel free to reply to this email or call us directly. We're always happy to help.</p>\n\n<div class=\"sig\">\nKind regards,<br>\n<strong>The InstaSolar Team</strong><br>\n<span style=\"color:#aaa;font-size:12px\">instasolar.co.uk &nbsp;|&nbsp; info@instasolar.co.uk &nbsp;|&nbsp; 07418 372871</span>\n</div>\n</div>\n\n<div class=\"footer\">\n<p>You received this email because you enquired about solar panels with InstaSolar.<br>\n© 2026 InstaSolar. All rights reserved. &nbsp;|&nbsp; Leicester, East Midlands</p>\n</div>\n\n</div></body></html>\n",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "InstaSolar"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        7312,
+        9552
+      ],
+      "id": "1a49451b-6462-4535-a869-0fb9b4f3148e",
+      "name": "Send a message2",
+      "webhookId": "7f2ef51d-50f0-4d86-af65-730c1b8f8248"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "stage_id": 7
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        6864,
+        9552
+      ],
+      "id": "27242f53-f0d9-452c-8ac8-b8a318416aea",
+      "name": "Get many deals2"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dealId": "={{ $json.id }}"
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        7088,
+        9552
+      ],
+      "id": "fd2b336e-4a3b-4808-9fe2-dcbc44b4e426",
+      "name": "Get a deal"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dealId": "={{ $json.id }}",
+        "updateFields": {
+          "stage_id": 6
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        7088,
+        9744
+      ],
+      "id": "e5309e3d-0a7d-4fc2-b2bd-80665d9cb9b3",
+      "name": "Update a deal7"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "stage_id": 7
+        }
+      },
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [
+        6864,
+        9744
+      ],
+      "id": "648bd1e3-e480-4c6a-95df-55dc84e1e824",
+      "name": "Get many deals3"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.retellai.com/v2/create-phone-call",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"agent_id\": \"agent_bb8a8ec30edabf7e98cf7dc532\",\n  \"to_number\": \"+44{{ $json.person_id.phone[0].value.slice(1) }}\",\n  \"from_number\": \"+447418372871\",\n  \"retell_llm_dynamic_variables\": {\n    \"firstName\": \"{{ $json.person_id.name.split(' ')[0] }}\"\n  },\n  \"metadata\": {\n    \"deal_id\": \"{{ parseInt($json.id) }}\",\n    \"person_name\": \"{{ $json.person_id.name }}\",\n    \"firstName\": \"{{ $json.person_id.name.split(' ')[0] }}\",\n    \"address\": \"{{ $json.person_id.name }}\"\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7408,
+        8880
+      ],
+      "id": "415066d7-0d24-4d30-bab6-b4d7e33980c1",
+      "name": "HTTP Request1"
+    }
+  ],
+  "pinData": {
+    "Google Calendar Trigger": [
+      {
+        "json": {
+          "kind": "calendar#event",
+          "etag": "\"3550145499221406\"",
+          "id": "7p67cjij6kr3n51srog9vb0r30",
+          "status": "confirmed",
+          "htmlLink": "https://www.google.com/calendar/event?eid=N3A2N2NqaWo2a3IzbjUxc3JvZzl2YjByMzAgeXNoYWgxODA3QG0",
+          "created": "2026-04-01T19:45:47.000Z",
+          "updated": "2026-04-01T19:45:49.610Z",
+          "summary": "Emma Clarke and Yagyang Shah",
+          "description": "Event Name: Consultation\n\nLocation: This is a Google Meet web conference.\nYou can join this meeting from your computer, tablet, or smartphone.\nhttps://calendly.com/events/92c5cc50-43ec-416e-b497-266fd04e2426/google_meet\n\nNeed to make changes to this event?\nCancel: https://calendly.com/cancellations/a952167e-3150-4002-9b16-d9b921ac9473\nReschedule: https://calendly.com/reschedulings/a952167e-3150-4002-9b16-d9b921ac9473\n\nPowered by Calendly.com\n",
+          "location": "Google Meet (instructions in description)",
+          "creator": {
+            "email": "yshah1807@gmail.com",
+            "self": true
+          },
+          "organizer": {
+            "email": "yshah1807@gmail.com",
+            "self": true
+          },
+          "start": {
+            "dateTime": "2026-04-22T12:00:00+01:00",
+            "timeZone": "Europe/London"
+          },
+          "end": {
+            "dateTime": "2026-04-22T13:00:00+01:00",
+            "timeZone": "Europe/London"
+          },
+          "iCalUID": "7p67cjij6kr3n51srog9vb0r30@google.com",
+          "sequence": 0,
+          "attendees": [
+            {
+              "email": "yshah1807@gmail.com",
+              "organizer": true,
+              "self": true,
+              "responseStatus": "accepted"
+            },
+            {
+              "email": "vulture1875@gmail.com",
+              "responseStatus": "needsAction"
+            }
+          ],
+          "hangoutLink": "https://meet.google.com/hnc-ficj-fuy",
+          "conferenceData": {
+            "createRequest": {
+              "requestId": "2e03a42d-8e09-4f7e-819d-73db23f1f682",
+              "conferenceSolutionKey": {
+                "type": "hangoutsMeet"
+              },
+              "status": {
+                "statusCode": "success"
+              }
+            },
+            "entryPoints": [
+              {
+                "entryPointType": "video",
+                "uri": "https://meet.google.com/hnc-ficj-fuy",
+                "label": "meet.google.com/hnc-ficj-fuy"
+              }
+            ],
+            "conferenceSolution": {
+              "key": {
+                "type": "hangoutsMeet"
+              },
+              "name": "Google Meet",
+              "iconUri": "https://fonts.gstatic.com/s/i/productlogos/meet_2020q4/v6/web-512dp/logo_meet_2020q4_color_2x_web_512dp.png"
+            },
+            "conferenceId": "hnc-ficj-fuy"
+          },
+          "reminders": {
+            "useDefault": true
+          },
+          "eventType": "default"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Webhook": [
+      {
+        "json": {
+          "headers": {
+            "host": "ys18.app.n8n.cloud",
+            "user-agent": "Vonage/Callback/v1.0",
+            "content-length": "330",
+            "accept": "*/*",
+            "accept-encoding": "gzip, br",
+            "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJWb25hZ2UiLCJpYXQiOjE3NzU2NDkyNDMsImp0aSI6IjlmNDgzNzA1LTU3ZmYtNDA0ZC1iZGFmLTAxYmY2ZWQ2NDZhMyIsImFwaV9rZXkiOiI0YzY3OTBmOSIsImFwcGxpY2F0aW9uX2lkIjoiZWNmYWEwZGEtMzI2ZS00OWZlLTgyMDAtOGE2ZmUxMTExY2UxIiwicGF5bG9hZF9oYXNoIjoiZmY4NmM5ODg1ZGEwNmUzN2MwMzQzMDc3ZTI2NTM4Njk1NTFiZTE1OGZjYTEyMmY1NmM4YWYyNGQwNzY3ZjkxMCJ9.ADu8SJXNsLDarJ3jrjH3nlquzEmFE5VybNLIlYfXRgo",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "216.147.12.105",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "US",
+            "cf-ray": "9e91133c49100dd2-DUB",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json;charset=UTF-8",
+            "trace-id": "03f0fef2-26d5-4c59-86b8-3b298541ff9b",
+            "vonage-callback-version": "v1",
+            "x-forwarded-for": "216.147.12.105, 162.158.49.107",
+            "x-forwarded-host": "ys18.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-swc-4-d678f7886-pgwpz",
+            "x-is-trusted": "yes",
+            "x-real-ip": "216.147.12.105"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "to": "447418372871",
+            "from": "447460184351",
+            "channel": "sms",
+            "message_uuid": "c5db30bb-2920-4409-9ffa-b50a87780498",
+            "timestamp": "2026-04-08T11:54:03Z",
+            "usage": {
+              "price": "0.0059",
+              "currency": "EUR"
+            },
+            "message_type": "text",
+            "text": "YES",
+            "context_status": "none",
+            "origin": {
+              "network_code": "23420"
+            },
+            "sms": {
+              "num_messages": "1",
+              "count_total": "1"
+            }
+          },
+          "webhookUrl": "https://ys18.app.n8n.cloud/webhook/2fd42d37-2117-4a36-997f-733317181de9",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Webhook1": [
+      {
+        "json": {
+          "headers": {
+            "host": "ys18.app.n8n.cloud",
+            "user-agent": "axios/1.13.2",
+            "content-length": "50362",
+            "accept": "application/json, text/plain, */*",
+            "accept-encoding": "gzip, br",
+            "baggage": "sentry-environment=production,sentry-public_key=f9776ac2f798b66bdadc990a2ed64f17,sentry-trace_id=2df7c3f15b5f4d948e414ca6579512c5,sentry-org_id=4511141371183104",
+            "cdn-loop": "cloudflare; loops=1; subreqs=1",
+            "cf-connecting-ip": "100.20.5.228",
+            "cf-ew-via": "15",
+            "cf-ipcountry": "US",
+            "cf-ray": "9e91309a1bd3613d-PDX",
+            "cf-visitor": "{\"scheme\":\"https\"}",
+            "cf-worker": "n8n.cloud",
+            "content-type": "application/json",
+            "sentry-trace": "2df7c3f15b5f4d948e414ca6579512c5-ac0b8a7b68bdd8e1",
+            "x-forwarded-for": "100.20.5.228, 104.23.160.149",
+            "x-forwarded-host": "ys18.app.n8n.cloud",
+            "x-forwarded-port": "443",
+            "x-forwarded-proto": "https",
+            "x-forwarded-server": "traefik-prod-users-swc-4-d678f7886-cf52g",
+            "x-is-trusted": "yes",
+            "x-real-ip": "100.20.5.228",
+            "x-retell-signature": "v=1775650446397,d=bacd20da9f3d12853206428ee26f3d2acb5a94725642553d63113d735704f302"
+          },
+          "params": {},
+          "query": {},
+          "body": {
+            "event": "call_analyzed",
+            "call": {
+              "call_id": "call_95c7ff9f28d0e6e6d5af066046f",
+              "call_type": "phone_call",
+              "agent_id": "agent_bb8a8ec30edabf7e98cf7dc532",
+              "agent_version": 16,
+              "agent_name": "InstaSolar Closer",
+              "retell_llm_dynamic_variables": {
+                "firstName": "Yagyang"
+              },
+              "custom_sip_headers": {
+                "X-RetellAI-Direction": "Outbound",
+                "X-RetellAI-CallId": "call_95c7ff9f28d0e6e6d5af066046f",
+                "X-RetellAI-SipTraceId": "call_95c7ff9f28d0e6e6d5af066046f",
+                "X-RetellAI-OrgId": "org_vm7qmUNtnw3xdRCh",
+                "Route": "<sip:18.98.16.120;lr>"
+              },
+              "call_status": "ended",
+              "start_timestamp": 1775650340731,
+              "end_timestamp": 1775650444039,
+              "duration_ms": 103308,
+              "transcript": "Agent: Hi Yagyang, it’s InstaSolar here — did you end up doing anything about solar yet or has life just been a bit full-on?\nUser: Yes. It's been good. Actually, I was about to call you too. Let's book a meeting like we had discussed in our last meeting. \nAgent: Nice \nUser: And just check if it would be feasible for me. \nAgent: Yeah, we can sort that and check if it properly stacks up for you. When in the week do you normally have a bit of time free, evenings or weekends?\nUser: Tomorrow, two PM, I'm back. \nAgent: Nice, tomorrow at 2pm works. Is that at your home address so we can check the roof properly?\nUser: Yes. \nAgent: Perfect, I’ve got you in for tomorrow at 2pm at your place so we can check the roof and run the numbers. If you think of anything you want us to look at in particular, just tell me.\nUser: I think that's it. \nUser: Vigor Ecom. Look after everything. I don't Mhmm. It's the right shift for me. Think I'm interested too. Yeah. That's good. \nAgent: Okay, sounds like you’re keen and want to make sure it’s the right move and that everything’s handled. At the visit tomorrow we’ll check the roof, your usage and run proper numbers so you can see clearly if it works for you — anything specific you’re unsure about right now?\nUser: Not really. We've already discussed all of the things. We're just gonna smooth things. It'll save you money and everything. \nUser: I think it's just a good thing to let the \nAgent: Sounds like we’re on the same page then. We’ll keep it simple tomorrow at 2pm, go over the roof and numbers, and you can just see it all laid out clearly.\nUser: Okay. Thank you. \nUser: Bye. \nAgent: No problem at all, thanks for your time today and we’ll see you tomorrow at 2pm — take care, bye for now.\n",
+              "transcript_object": [
+                {
+                  "role": "agent",
+                  "content": "Hi Yagyang, it’s InstaSolar here — did you end up doing anything about solar yet or has life just been a bit full-on?",
+                  "words": [
+                    {
+                      "word": "Hi ",
+                      "start": 1.33845458984375,
+                      "end": 1.581181884765625
+                    },
+                    {
+                      "word": "Yagyang, ",
+                      "start": 1.581181884765625,
+                      "end": 2.119363525390625
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 2.119363525390625,
+                      "end": 2.3520908203125
+                    },
+                    {
+                      "word": "InstaSolar ",
+                      "start": 2.3520908203125,
+                      "end": 2.974818115234375
+                    },
+                    {
+                      "word": "here ",
+                      "start": 2.974818115234375,
+                      "end": 3.259363525390625
+                    },
+                    {
+                      "word": "— ",
+                      "start": 3.259363525390625,
+                      "end": 3.79754541015625
+                    },
+                    {
+                      "word": "did ",
+                      "start": 3.79754541015625,
+                      "end": 3.924818115234375
+                    },
+                    {
+                      "word": "you ",
+                      "start": 3.924818115234375,
+                      "end": 4.0720908203125
+                    },
+                    {
+                      "word": "end ",
+                      "start": 4.0720908203125,
+                      "end": 4.18845458984375
+                    },
+                    {
+                      "word": "up ",
+                      "start": 4.18845458984375,
+                      "end": 4.38845458984375
+                    },
+                    {
+                      "word": "doing ",
+                      "start": 4.38845458984375,
+                      "end": 4.6739091796875
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 4.6739091796875,
+                      "end": 4.93754541015625
+                    },
+                    {
+                      "word": "about ",
+                      "start": 4.93754541015625,
+                      "end": 5.233
+                    },
+                    {
+                      "word": "solar ",
+                      "start": 5.233,
+                      "end": 5.465727294921875
+                    },
+                    {
+                      "word": "yet ",
+                      "start": 5.465727294921875,
+                      "end": 5.613
+                    },
+                    {
+                      "word": "or ",
+                      "start": 5.613,
+                      "end": 5.750272705078125
+                    },
+                    {
+                      "word": "has ",
+                      "start": 5.750272705078125,
+                      "end": 5.961181884765625
+                    },
+                    {
+                      "word": "life ",
+                      "start": 5.961181884765625,
+                      "end": 6.109363525390625
+                    },
+                    {
+                      "word": "just ",
+                      "start": 6.109363525390625,
+                      "end": 6.256636474609375
+                    },
+                    {
+                      "word": "been ",
+                      "start": 6.256636474609375,
+                      "end": 6.309363525390625
+                    },
+                    {
+                      "word": "a ",
+                      "start": 6.309363525390625,
+                      "end": 6.46845458984375
+                    },
+                    {
+                      "word": "bit ",
+                      "start": 6.46845458984375,
+                      "end": 6.974818115234375
+                    },
+                    {
+                      "word": "full-on?",
+                      "start": 6.974818115234375,
+                      "end": 6.985666748046875
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 0
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Yes. It's been good. Actually, I was about to call you too. Let's book a meeting like we had discussed in our last meeting. ",
+                  "words": [
+                    {
+                      "word": "Yes. ",
+                      "start": 10.058,
+                      "end": 10.617999999999999
+                    },
+                    {
+                      "word": "It's ",
+                      "start": 10.617999999999999,
+                      "end": 10.937999
+                    },
+                    {
+                      "word": "been ",
+                      "start": 10.937999,
+                      "end": 11.177999999999999
+                    },
+                    {
+                      "word": "good. ",
+                      "start": 11.177999999999999,
+                      "end": 11.817998999999999
+                    },
+                    {
+                      "word": "Actually, ",
+                      "start": 12.218,
+                      "end": 12.617999999999999
+                    },
+                    {
+                      "word": "I ",
+                      "start": 12.617999999999999,
+                      "end": 12.697999999999999
+                    },
+                    {
+                      "word": "was ",
+                      "start": 12.697999999999999,
+                      "end": 12.857999
+                    },
+                    {
+                      "word": "about ",
+                      "start": 12.857999,
+                      "end": 13.017999999999999
+                    },
+                    {
+                      "word": "to ",
+                      "start": 13.017999999999999,
+                      "end": 13.097999999999999
+                    },
+                    {
+                      "word": "call ",
+                      "start": 13.097999999999999,
+                      "end": 13.338
+                    },
+                    {
+                      "word": "you ",
+                      "start": 13.338,
+                      "end": 13.498
+                    },
+                    {
+                      "word": "too. ",
+                      "start": 13.498,
+                      "end": 13.658
+                    },
+                    {
+                      "word": "Let's ",
+                      "start": 14.317998999999999,
+                      "end": 14.638
+                    },
+                    {
+                      "word": "book ",
+                      "start": 14.638,
+                      "end": 14.877999999999998
+                    },
+                    {
+                      "word": "a ",
+                      "start": 14.877999999999998,
+                      "end": 15.037999999999998
+                    },
+                    {
+                      "word": "meeting ",
+                      "start": 15.037999999999998,
+                      "end": 15.357999999999999
+                    },
+                    {
+                      "word": "like ",
+                      "start": 15.357999999999999,
+                      "end": 15.677999999999999
+                    },
+                    {
+                      "word": "we ",
+                      "start": 15.677999999999999,
+                      "end": 15.838
+                    },
+                    {
+                      "word": "had ",
+                      "start": 15.838,
+                      "end": 16.078
+                    },
+                    {
+                      "word": "discussed ",
+                      "start": 16.078,
+                      "end": 16.398
+                    },
+                    {
+                      "word": "in ",
+                      "start": 16.398,
+                      "end": 16.558
+                    },
+                    {
+                      "word": "our ",
+                      "start": 16.558,
+                      "end": 16.718
+                    },
+                    {
+                      "word": "last ",
+                      "start": 16.718,
+                      "end": 16.958
+                    },
+                    {
+                      "word": "meeting. ",
+                      "start": 16.958,
+                      "end": 17.278
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Nice ",
+                  "words": [
+                    {
+                      "word": "Nice ",
+                      "start": 18.348636474609375,
+                      "end": 18.581363525390625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 4
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "And just check if it would be feasible for me. ",
+                  "words": [
+                    {
+                      "word": "And ",
+                      "start": 18.038,
+                      "end": 18.438
+                    },
+                    {
+                      "word": "just ",
+                      "start": 18.438,
+                      "end": 18.758
+                    },
+                    {
+                      "word": "check ",
+                      "start": 18.758,
+                      "end": 18.998002
+                    },
+                    {
+                      "word": "if ",
+                      "start": 18.998002,
+                      "end": 19.318001
+                    },
+                    {
+                      "word": "it ",
+                      "start": 19.318001,
+                      "end": 19.398001
+                    },
+                    {
+                      "word": "would ",
+                      "start": 19.398001,
+                      "end": 19.478001
+                    },
+                    {
+                      "word": "be ",
+                      "start": 19.478001,
+                      "end": 19.638001
+                    },
+                    {
+                      "word": "feasible ",
+                      "start": 19.638001,
+                      "end": 20.038
+                    },
+                    {
+                      "word": "for ",
+                      "start": 20.038,
+                      "end": 20.278
+                    },
+                    {
+                      "word": "me. ",
+                      "start": 20.278,
+                      "end": 20.438
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, we can sort that and check if it properly stacks up for you. When in the week do you normally have a bit of time free, evenings or weekends?",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 21.929818115234376,
+                      "end": 22.19345458984375
+                    },
+                    {
+                      "word": "we ",
+                      "start": 22.19345458984375,
+                      "end": 22.2989091796875
+                    },
+                    {
+                      "word": "can ",
+                      "start": 22.2989091796875,
+                      "end": 22.436181884765624
+                    },
+                    {
+                      "word": "sort ",
+                      "start": 22.436181884765624,
+                      "end": 22.6370908203125
+                    },
+                    {
+                      "word": "that ",
+                      "start": 22.6370908203125,
+                      "end": 22.784363525390624
+                    },
+                    {
+                      "word": "and ",
+                      "start": 22.784363525390624,
+                      "end": 22.889818115234377
+                    },
+                    {
+                      "word": "check ",
+                      "start": 22.889818115234377,
+                      "end": 23.111636474609377
+                    },
+                    {
+                      "word": "if ",
+                      "start": 23.111636474609377,
+                      "end": 23.196181884765625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 23.196181884765625,
+                      "end": 23.291636474609376
+                    },
+                    {
+                      "word": "properly ",
+                      "start": 23.291636474609376,
+                      "end": 23.6289091796875
+                    },
+                    {
+                      "word": "stacks ",
+                      "start": 23.6289091796875,
+                      "end": 23.945272705078125
+                    },
+                    {
+                      "word": "up ",
+                      "start": 23.945272705078125,
+                      "end": 24.07254541015625
+                    },
+                    {
+                      "word": "for ",
+                      "start": 24.07254541015625,
+                      "end": 24.27254541015625
+                    },
+                    {
+                      "word": "you.",
+                      "start": 24.27254541015625,
+                      "end": 24.726181884765627
+                    },
+                    {
+                      "word": " When ",
+                      "start": 24.77785986328125,
+                      "end": 24.989677978515626
+                    },
+                    {
+                      "word": "in ",
+                      "start": 24.989677978515626,
+                      "end": 25.074223388671875
+                    },
+                    {
+                      "word": "the ",
+                      "start": 25.074223388671875,
+                      "end": 25.16876904296875
+                    },
+                    {
+                      "word": "week ",
+                      "start": 25.16876904296875,
+                      "end": 25.390587158203125
+                    },
+                    {
+                      "word": "do ",
+                      "start": 25.390587158203125,
+                      "end": 25.475132568359374
+                    },
+                    {
+                      "word": "you ",
+                      "start": 25.475132568359374,
+                      "end": 25.60149609375
+                    },
+                    {
+                      "word": "normally ",
+                      "start": 25.60149609375,
+                      "end": 25.91785986328125
+                    },
+                    {
+                      "word": "have ",
+                      "start": 25.91785986328125,
+                      "end": 26.076041748046876
+                    },
+                    {
+                      "word": "a ",
+                      "start": 26.076041748046876,
+                      "end": 26.129677978515623
+                    },
+                    {
+                      "word": "bit ",
+                      "start": 26.129677978515623,
+                      "end": 26.245132568359374
+                    },
+                    {
+                      "word": "of ",
+                      "start": 26.245132568359374,
+                      "end": 26.329677978515626
+                    },
+                    {
+                      "word": "time ",
+                      "start": 26.329677978515626,
+                      "end": 26.583314453125
+                    },
+                    {
+                      "word": "free, ",
+                      "start": 26.583314453125,
+                      "end": 27.026041748046875
+                    },
+                    {
+                      "word": "evenings ",
+                      "start": 27.026041748046875,
+                      "end": 27.490587158203127
+                    },
+                    {
+                      "word": "or ",
+                      "start": 27.490587158203127,
+                      "end": 27.596041748046876
+                    },
+                    {
+                      "word": "weekends?",
+                      "start": 27.596041748046876,
+                      "end": 28.324223388671875
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 6
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Tomorrow, two PM, I'm back. ",
+                  "words": [
+                    {
+                      "word": "Tomorrow, ",
+                      "start": 30.567999999999998,
+                      "end": 31.287999
+                    },
+                    {
+                      "word": "two ",
+                      "start": 31.368,
+                      "end": 31.528
+                    },
+                    {
+                      "word": "PM, ",
+                      "start": 31.528,
+                      "end": 31.848
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 31.848,
+                      "end": 32.087998000000006
+                    },
+                    {
+                      "word": "back. ",
+                      "start": 32.087998000000006,
+                      "end": 32.168
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Nice, tomorrow at 2pm works. Is that at your home address so we can check the roof properly?",
+                  "words": [
+                    {
+                      "word": "Nice, ",
+                      "start": 33.60163647460938,
+                      "end": 33.908
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 33.908,
+                      "end": 34.24527270507812
+                    },
+                    {
+                      "word": "at ",
+                      "start": 34.24527270507812,
+                      "end": 34.319818115234376
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 34.319818115234376,
+                      "end": 34.4989091796875
+                    },
+                    {
+                      "word": "works. ",
+                      "start": 34.4989091796875,
+                      "end": 34.74163647460937
+                    },
+                    {
+                      "word": "Is ",
+                      "start": 35.3644091796875,
+                      "end": 35.5325908203125
+                    },
+                    {
+                      "word": "that ",
+                      "start": 35.5325908203125,
+                      "end": 35.65986352539063
+                    },
+                    {
+                      "word": "at ",
+                      "start": 35.65986352539063,
+                      "end": 35.7225908203125
+                    },
+                    {
+                      "word": "your ",
+                      "start": 35.7225908203125,
+                      "end": 35.849863525390624
+                    },
+                    {
+                      "word": "home ",
+                      "start": 35.849863525390624,
+                      "end": 35.99713647460938
+                    },
+                    {
+                      "word": "address ",
+                      "start": 35.99713647460938,
+                      "end": 36.2825908203125
+                    },
+                    {
+                      "word": "so ",
+                      "start": 36.2825908203125,
+                      "end": 36.39804541015625
+                    },
+                    {
+                      "word": "we ",
+                      "start": 36.39804541015625,
+                      "end": 36.4825908203125
+                    },
+                    {
+                      "word": "can ",
+                      "start": 36.4825908203125,
+                      "end": 36.60986352539062
+                    },
+                    {
+                      "word": "check ",
+                      "start": 36.60986352539062,
+                      "end": 36.809863525390625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 36.809863525390625,
+                      "end": 36.8944091796875
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 36.8944091796875,
+                      "end": 37.09531811523438
+                    },
+                    {
+                      "word": "properly?",
+                      "start": 37.09531811523438,
+                      "end": 37.71804541015625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 9
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Yes. ",
+                  "words": [
+                    {
+                      "word": "Yes. ",
+                      "start": 38.448,
+                      "end": 38.768
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Perfect, I’ve got you in for tomorrow at 2pm at your place so we can check the roof and run the numbers. If you think of anything you want us to look at in particular, just tell me.",
+                  "words": [
+                    {
+                      "word": "Perfect, ",
+                      "start": 41.33981811523437,
+                      "end": 42.08981811523437
+                    },
+                    {
+                      "word": "I’ve ",
+                      "start": 42.08981811523437,
+                      "end": 42.30072729492188
+                    },
+                    {
+                      "word": "got ",
+                      "start": 42.30072729492188,
+                      "end": 42.4270908203125
+                    },
+                    {
+                      "word": "you ",
+                      "start": 42.4270908203125,
+                      "end": 42.53254541015625
+                    },
+                    {
+                      "word": "in ",
+                      "start": 42.53254541015625,
+                      "end": 42.638
+                    },
+                    {
+                      "word": "for ",
+                      "start": 42.638,
+                      "end": 42.77527270507812
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 42.77527270507812,
+                      "end": 43.10254541015625
+                    },
+                    {
+                      "word": "at ",
+                      "start": 43.10254541015625,
+                      "end": 43.198
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 43.198,
+                      "end": 43.3770908203125
+                    },
+                    {
+                      "word": "at ",
+                      "start": 43.3770908203125,
+                      "end": 43.630727294921876
+                    },
+                    {
+                      "word": "your ",
+                      "start": 43.630727294921876,
+                      "end": 43.71527270507813
+                    },
+                    {
+                      "word": "place ",
+                      "start": 43.71527270507813,
+                      "end": 43.88345458984375
+                    },
+                    {
+                      "word": "so ",
+                      "start": 43.88345458984375,
+                      "end": 44.12618188476562
+                    },
+                    {
+                      "word": "we ",
+                      "start": 44.12618188476562,
+                      "end": 44.25345458984375
+                    },
+                    {
+                      "word": "can ",
+                      "start": 44.25345458984375,
+                      "end": 44.338
+                    },
+                    {
+                      "word": "check ",
+                      "start": 44.338,
+                      "end": 44.464363525390624
+                    },
+                    {
+                      "word": "the ",
+                      "start": 44.464363525390624,
+                      "end": 44.686181884765624
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 44.686181884765624,
+                      "end": 44.780727294921874
+                    },
+                    {
+                      "word": "and ",
+                      "start": 44.780727294921874,
+                      "end": 45.00254541015625
+                    },
+                    {
+                      "word": "run ",
+                      "start": 45.00254541015625,
+                      "end": 45.108
+                    },
+                    {
+                      "word": "the ",
+                      "start": 45.108,
+                      "end": 45.256181884765624
+                    },
+                    {
+                      "word": "numbers. ",
+                      "start": 45.256181884765624,
+                      "end": 45.350727294921874
+                    },
+                    {
+                      "word": "If ",
+                      "start": 45.97986743164063,
+                      "end": 46.15986743164063
+                    },
+                    {
+                      "word": "you ",
+                      "start": 46.15986743164063,
+                      "end": 46.29714013671875
+                    },
+                    {
+                      "word": "think ",
+                      "start": 46.29714013671875,
+                      "end": 46.49714013671875
+                    },
+                    {
+                      "word": "of ",
+                      "start": 46.49714013671875,
+                      "end": 46.5925947265625
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 46.5925947265625,
+                      "end": 46.88804931640625
+                    },
+                    {
+                      "word": "you ",
+                      "start": 46.88804931640625,
+                      "end": 46.99350390625
+                    },
+                    {
+                      "word": "want ",
+                      "start": 46.99350390625,
+                      "end": 47.18350390625
+                    },
+                    {
+                      "word": "us ",
+                      "start": 47.18350390625,
+                      "end": 47.27804931640625
+                    },
+                    {
+                      "word": "to ",
+                      "start": 47.27804931640625,
+                      "end": 47.3625947265625
+                    },
+                    {
+                      "word": "look ",
+                      "start": 47.3625947265625,
+                      "end": 47.520776611328124
+                    },
+                    {
+                      "word": "at ",
+                      "start": 47.520776611328124,
+                      "end": 47.605322021484376
+                    },
+                    {
+                      "word": "in ",
+                      "start": 47.605322021484376,
+                      "end": 47.67895825195313
+                    },
+                    {
+                      "word": "particular, ",
+                      "start": 47.67895825195313,
+                      "end": 48.44986743164063
+                    },
+                    {
+                      "word": "just ",
+                      "start": 48.44986743164063,
+                      "end": 48.650776611328126
+                    },
+                    {
+                      "word": "tell ",
+                      "start": 48.650776611328126,
+                      "end": 48.861685546875
+                    },
+                    {
+                      "word": "me.",
+                      "start": 48.861685546875,
+                      "end": 49.209867431640625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 11
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "I think that's it. ",
+                  "words": [
+                    {
+                      "word": "I ",
+                      "start": 51.047997,
+                      "end": 51.288000000000004
+                    },
+                    {
+                      "word": "think ",
+                      "start": 51.288000000000004,
+                      "end": 51.448
+                    },
+                    {
+                      "word": "that's ",
+                      "start": 51.448,
+                      "end": 51.768
+                    },
+                    {
+                      "word": "it. ",
+                      "start": 51.768,
+                      "end": 51.848000000000006
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Vigor Ecom. Look after everything. I don't Mhmm. It's the right shift for me. Think I'm interested too. Yeah. That's good. ",
+                  "words": [
+                    {
+                      "word": "Vigor ",
+                      "start": 52.887997000000006,
+                      "end": 53.368
+                    },
+                    {
+                      "word": "Ecom. ",
+                      "start": 53.368,
+                      "end": 53.688
+                    },
+                    {
+                      "word": "Look ",
+                      "start": 53.968003,
+                      "end": 54.288003
+                    },
+                    {
+                      "word": "after ",
+                      "start": 54.288003,
+                      "end": 54.528000000000006
+                    },
+                    {
+                      "word": "everything. ",
+                      "start": 54.528000000000006,
+                      "end": 55.248000000000005
+                    },
+                    {
+                      "word": "I ",
+                      "start": 55.568000000000005,
+                      "end": 55.728
+                    },
+                    {
+                      "word": "don't ",
+                      "start": 55.728,
+                      "end": 55.888000000000005
+                    },
+                    {
+                      "word": "Mhmm. ",
+                      "start": 56.048,
+                      "end": 56.368
+                    },
+                    {
+                      "word": "It's ",
+                      "start": 56.448002,
+                      "end": 56.768002
+                    },
+                    {
+                      "word": "the ",
+                      "start": 56.768002,
+                      "end": 56.848000000000006
+                    },
+                    {
+                      "word": "right ",
+                      "start": 56.848000000000006,
+                      "end": 57.088
+                    },
+                    {
+                      "word": "shift ",
+                      "start": 57.088,
+                      "end": 57.248000000000005
+                    },
+                    {
+                      "word": "for ",
+                      "start": 57.248000000000005,
+                      "end": 57.488
+                    },
+                    {
+                      "word": "me. ",
+                      "start": 57.488,
+                      "end": 57.648
+                    },
+                    {
+                      "word": "Think ",
+                      "start": 58.148003,
+                      "end": 58.388000000000005
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 58.388000000000005,
+                      "end": 58.628003
+                    },
+                    {
+                      "word": "interested ",
+                      "start": 58.628003,
+                      "end": 58.948002
+                    },
+                    {
+                      "word": "too. ",
+                      "start": 58.948002,
+                      "end": 59.188
+                    },
+                    {
+                      "word": "Yeah. ",
+                      "start": 59.188,
+                      "end": 59.508
+                    },
+                    {
+                      "word": "That's ",
+                      "start": 59.508,
+                      "end": 59.668
+                    },
+                    {
+                      "word": "good. ",
+                      "start": 59.668,
+                      "end": 59.908
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Okay, sounds like you’re keen and want to make sure it’s the right move and that everything’s handled. At the visit tomorrow we’ll check the roof, your usage and run proper numbers so you can see clearly if it works for you — anything specific you’re unsure about right now?",
+                  "words": [
+                    {
+                      "word": "Okay, ",
+                      "start": 61.85772729492187,
+                      "end": 62.438636474609375
+                    },
+                    {
+                      "word": "sounds ",
+                      "start": 62.438636474609375,
+                      "end": 62.72318188476562
+                    },
+                    {
+                      "word": "like ",
+                      "start": 62.72318188476562,
+                      "end": 62.87136352539063
+                    },
+                    {
+                      "word": "you’re ",
+                      "start": 62.87136352539063,
+                      "end": 63.02954541015625
+                    },
+                    {
+                      "word": "keen ",
+                      "start": 63.02954541015625,
+                      "end": 63.29318188476562
+                    },
+                    {
+                      "word": "and ",
+                      "start": 63.29318188476562,
+                      "end": 63.40954541015625
+                    },
+                    {
+                      "word": "want ",
+                      "start": 63.40954541015625,
+                      "end": 63.56772729492187
+                    },
+                    {
+                      "word": "to ",
+                      "start": 63.56772729492187,
+                      "end": 63.652272705078126
+                    },
+                    {
+                      "word": "make ",
+                      "start": 63.652272705078126,
+                      "end": 63.81045458984375
+                    },
+                    {
+                      "word": "sure ",
+                      "start": 63.81045458984375,
+                      "end": 64.01045458984375
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 64.01045458984375,
+                      "end": 64.15863647460938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 64.15863647460938,
+                      "end": 64.2540908203125
+                    },
+                    {
+                      "word": "right ",
+                      "start": 64.2540908203125,
+                      "end": 64.475
+                    },
+                    {
+                      "word": "move ",
+                      "start": 64.475,
+                      "end": 64.71772729492187
+                    },
+                    {
+                      "word": "and ",
+                      "start": 64.71772729492187,
+                      "end": 64.845
+                    },
+                    {
+                      "word": "that ",
+                      "start": 64.845,
+                      "end": 64.97136352539063
+                    },
+                    {
+                      "word": "everything’s ",
+                      "start": 64.97136352539063,
+                      "end": 65.30954541015625
+                    },
+                    {
+                      "word": "handled. ",
+                      "start": 65.30954541015625,
+                      "end": 65.90045458984375
+                    },
+                    {
+                      "word": "At ",
+                      "start": 65.91732568359375,
+                      "end": 66.08550756835938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 66.08550756835938,
+                      "end": 66.20187109375
+                    },
+                    {
+                      "word": "visit ",
+                      "start": 66.20187109375,
+                      "end": 66.47641674804687
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 66.47641674804687,
+                      "end": 66.813689453125
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 66.813689453125,
+                      "end": 66.9827802734375
+                    },
+                    {
+                      "word": "check ",
+                      "start": 66.9827802734375,
+                      "end": 67.1727802734375
+                    },
+                    {
+                      "word": "the ",
+                      "start": 67.1727802734375,
+                      "end": 67.27823486328126
+                    },
+                    {
+                      "word": "roof, ",
+                      "start": 67.27823486328126,
+                      "end": 67.70096215820313
+                    },
+                    {
+                      "word": "your ",
+                      "start": 67.70096215820313,
+                      "end": 67.9227802734375
+                    },
+                    {
+                      "word": "usage ",
+                      "start": 67.9227802734375,
+                      "end": 68.30187109375
+                    },
+                    {
+                      "word": "and ",
+                      "start": 68.30187109375,
+                      "end": 68.45005297851563
+                    },
+                    {
+                      "word": "run ",
+                      "start": 68.45005297851563,
+                      "end": 68.68187109375
+                    },
+                    {
+                      "word": "proper ",
+                      "start": 68.68187109375,
+                      "end": 68.96732568359376
+                    },
+                    {
+                      "word": "numbers ",
+                      "start": 68.96732568359376,
+                      "end": 69.29459838867187
+                    },
+                    {
+                      "word": "so ",
+                      "start": 69.29459838867187,
+                      "end": 69.43187109375
+                    },
+                    {
+                      "word": "you ",
+                      "start": 69.43187109375,
+                      "end": 69.53732568359375
+                    },
+                    {
+                      "word": "can ",
+                      "start": 69.53732568359375,
+                      "end": 69.68459838867187
+                    },
+                    {
+                      "word": "see ",
+                      "start": 69.68459838867187,
+                      "end": 69.88550756835937
+                    },
+                    {
+                      "word": "clearly ",
+                      "start": 69.88550756835937,
+                      "end": 70.25459838867188
+                    },
+                    {
+                      "word": "if ",
+                      "start": 70.25459838867188,
+                      "end": 70.36005297851563
+                    },
+                    {
+                      "word": "it ",
+                      "start": 70.36005297851563,
+                      "end": 70.44459838867188
+                    },
+                    {
+                      "word": "works ",
+                      "start": 70.44459838867188,
+                      "end": 70.67732568359375
+                    },
+                    {
+                      "word": "for ",
+                      "start": 70.67732568359375,
+                      "end": 70.803689453125
+                    },
+                    {
+                      "word": "you ",
+                      "start": 70.803689453125,
+                      "end": 71.01459838867187
+                    },
+                    {
+                      "word": "— ",
+                      "start": 71.01459838867187,
+                      "end": 72.1227802734375
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 72.1227802734375,
+                      "end": 72.54550756835937
+                    },
+                    {
+                      "word": "specific ",
+                      "start": 72.54550756835937,
+                      "end": 72.75641674804687
+                    },
+                    {
+                      "word": "you’re ",
+                      "start": 72.75641674804687,
+                      "end": 73.11550756835938
+                    },
+                    {
+                      "word": "unsure ",
+                      "start": 73.11550756835938,
+                      "end": 73.34732568359375
+                    },
+                    {
+                      "word": "about ",
+                      "start": 73.34732568359375,
+                      "end": 73.54823486328125
+                    },
+                    {
+                      "word": "right ",
+                      "start": 73.54823486328125,
+                      "end": 73.92823486328125
+                    },
+                    {
+                      "word": "now?",
+                      "start": 73.94375,
+                      "end": 73.94375
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 20
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Not really. We've already discussed all of the things. We're just gonna smooth things. It'll save you money and everything. ",
+                  "words": [
+                    {
+                      "word": "Not ",
+                      "start": 75.27799999999999,
+                      "end": 75.598
+                    },
+                    {
+                      "word": "really. ",
+                      "start": 75.598,
+                      "end": 75.838
+                    },
+                    {
+                      "word": "We've ",
+                      "start": 75.838,
+                      "end": 76.07799999999999
+                    },
+                    {
+                      "word": "already ",
+                      "start": 76.07799999999999,
+                      "end": 76.237996
+                    },
+                    {
+                      "word": "discussed ",
+                      "start": 76.237996,
+                      "end": 76.55799999999999
+                    },
+                    {
+                      "word": "all ",
+                      "start": 76.55799999999999,
+                      "end": 76.798
+                    },
+                    {
+                      "word": "of ",
+                      "start": 76.798,
+                      "end": 76.878
+                    },
+                    {
+                      "word": "the ",
+                      "start": 76.878,
+                      "end": 76.958
+                    },
+                    {
+                      "word": "things. ",
+                      "start": 76.958,
+                      "end": 77.118
+                    },
+                    {
+                      "word": "We're ",
+                      "start": 77.448,
+                      "end": 77.84800399999999
+                    },
+                    {
+                      "word": "just ",
+                      "start": 77.84800399999999,
+                      "end": 78.088
+                    },
+                    {
+                      "word": "gonna ",
+                      "start": 78.088,
+                      "end": 78.16799999999999
+                    },
+                    {
+                      "word": "smooth ",
+                      "start": 78.16799999999999,
+                      "end": 78.488
+                    },
+                    {
+                      "word": "things. ",
+                      "start": 78.488,
+                      "end": 78.80799999999999
+                    },
+                    {
+                      "word": "It'll ",
+                      "start": 78.80799999999999,
+                      "end": 79.048
+                    },
+                    {
+                      "word": "save ",
+                      "start": 79.048,
+                      "end": 79.208
+                    },
+                    {
+                      "word": "you ",
+                      "start": 79.208,
+                      "end": 79.368
+                    },
+                    {
+                      "word": "money ",
+                      "start": 79.368,
+                      "end": 79.60799999999999
+                    },
+                    {
+                      "word": "and ",
+                      "start": 79.60799999999999,
+                      "end": 79.768
+                    },
+                    {
+                      "word": "everything. ",
+                      "start": 79.768,
+                      "end": 80.008
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "I think it's just a good thing to let the ",
+                  "words": [
+                    {
+                      "word": "I ",
+                      "start": 80.958,
+                      "end": 81.198
+                    },
+                    {
+                      "word": "think ",
+                      "start": 81.198,
+                      "end": 81.35799999999999
+                    },
+                    {
+                      "word": "it's ",
+                      "start": 81.35799999999999,
+                      "end": 81.518
+                    },
+                    {
+                      "word": "just ",
+                      "start": 81.518,
+                      "end": 81.678
+                    },
+                    {
+                      "word": "a ",
+                      "start": 81.678,
+                      "end": 81.758
+                    },
+                    {
+                      "word": "good ",
+                      "start": 81.758,
+                      "end": 81.917996
+                    },
+                    {
+                      "word": "thing ",
+                      "start": 81.917996,
+                      "end": 82.07799999999999
+                    },
+                    {
+                      "word": "to ",
+                      "start": 82.07799999999999,
+                      "end": 82.318
+                    },
+                    {
+                      "word": "let ",
+                      "start": 82.318,
+                      "end": 82.478
+                    },
+                    {
+                      "word": "the ",
+                      "start": 82.478,
+                      "end": 82.63799999999999
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Sounds like we’re on the same page then. We’ll keep it simple tomorrow at 2pm, go over the roof and numbers, and you can just see it all laid out clearly.",
+                  "words": [
+                    {
+                      "word": "Sounds ",
+                      "start": 86.70672729492188,
+                      "end": 87.00218188476562
+                    },
+                    {
+                      "word": "like ",
+                      "start": 87.00218188476562,
+                      "end": 87.17127270507812
+                    },
+                    {
+                      "word": "we’re ",
+                      "start": 87.17127270507812,
+                      "end": 87.31854541015625
+                    },
+                    {
+                      "word": "on ",
+                      "start": 87.31854541015625,
+                      "end": 87.4030908203125
+                    },
+                    {
+                      "word": "the ",
+                      "start": 87.4030908203125,
+                      "end": 87.49854541015625
+                    },
+                    {
+                      "word": "same ",
+                      "start": 87.49854541015625,
+                      "end": 87.69854541015626
+                    },
+                    {
+                      "word": "page ",
+                      "start": 87.69854541015626,
+                      "end": 87.984
+                    },
+                    {
+                      "word": "then. ",
+                      "start": 87.984,
+                      "end": 88.42672729492188
+                    },
+                    {
+                      "word": "We’ll ",
+                      "start": 88.47890161132813,
+                      "end": 88.6907197265625
+                    },
+                    {
+                      "word": "keep ",
+                      "start": 88.6907197265625,
+                      "end": 88.8807197265625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 88.8807197265625,
+                      "end": 88.97526513671875
+                    },
+                    {
+                      "word": "simple ",
+                      "start": 88.97526513671875,
+                      "end": 89.28162890625
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 89.28162890625,
+                      "end": 89.60890161132812
+                    },
+                    {
+                      "word": "at ",
+                      "start": 89.60890161132812,
+                      "end": 89.71435595703124
+                    },
+                    {
+                      "word": "2pm, ",
+                      "start": 89.71435595703124,
+                      "end": 89.93617431640625
+                    },
+                    {
+                      "word": "go ",
+                      "start": 89.93617431640625,
+                      "end": 90.62162890625
+                    },
+                    {
+                      "word": "over ",
+                      "start": 90.62162890625,
+                      "end": 90.81162890625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 90.81162890625,
+                      "end": 91.00162890625
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 91.00162890625,
+                      "end": 91.09708325195312
+                    },
+                    {
+                      "word": "and ",
+                      "start": 91.09708325195312,
+                      "end": 91.29708325195313
+                    },
+                    {
+                      "word": "numbers, ",
+                      "start": 91.29708325195313,
+                      "end": 91.40253784179687
+                    },
+                    {
+                      "word": "and ",
+                      "start": 91.40253784179687,
+                      "end": 91.82526513671876
+                    },
+                    {
+                      "word": "you ",
+                      "start": 91.82526513671876,
+                      "end": 91.99435595703125
+                    },
+                    {
+                      "word": "can ",
+                      "start": 91.99435595703125,
+                      "end": 92.099810546875
+                    },
+                    {
+                      "word": "just ",
+                      "start": 92.099810546875,
+                      "end": 92.22617431640624
+                    },
+                    {
+                      "word": "see ",
+                      "start": 92.22617431640624,
+                      "end": 92.39526513671875
+                    },
+                    {
+                      "word": "it ",
+                      "start": 92.39526513671875,
+                      "end": 92.55344702148437
+                    },
+                    {
+                      "word": "all ",
+                      "start": 92.55344702148437,
+                      "end": 92.64799243164063
+                    },
+                    {
+                      "word": "laid ",
+                      "start": 92.64799243164063,
+                      "end": 92.81708325195312
+                    },
+                    {
+                      "word": "out ",
+                      "start": 92.81708325195312,
+                      "end": 93.01799243164062
+                    },
+                    {
+                      "word": "clearly.",
+                      "start": 93.01799243164062,
+                      "end": 93.17617431640625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 27
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Okay. Thank you. ",
+                  "words": [
+                    {
+                      "word": "Okay. ",
+                      "start": 95.158,
+                      "end": 95.63800499999999
+                    },
+                    {
+                      "word": "Thank ",
+                      "start": 95.63800499999999,
+                      "end": 95.798
+                    },
+                    {
+                      "word": "you. ",
+                      "start": 95.798,
+                      "end": 95.958005
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Bye. ",
+                  "words": [
+                    {
+                      "word": "Bye. ",
+                      "start": 96.478,
+                      "end": 96.798
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "No problem at all, thanks for your time today and we’ll see you tomorrow at 2pm — take care, bye for now.",
+                  "words": [
+                    {
+                      "word": "No ",
+                      "start": 98.05672729492187,
+                      "end": 98.23581811523438
+                    },
+                    {
+                      "word": "problem ",
+                      "start": 98.23581811523438,
+                      "end": 98.54218188476563
+                    },
+                    {
+                      "word": "at ",
+                      "start": 98.54218188476563,
+                      "end": 98.67945458984374
+                    },
+                    {
+                      "word": "all, ",
+                      "start": 98.67945458984374,
+                      "end": 99.27036352539062
+                    },
+                    {
+                      "word": "thanks ",
+                      "start": 99.27036352539062,
+                      "end": 99.524
+                    },
+                    {
+                      "word": "for ",
+                      "start": 99.524,
+                      "end": 99.61854541015624
+                    },
+                    {
+                      "word": "your ",
+                      "start": 99.61854541015624,
+                      "end": 99.75581811523438
+                    },
+                    {
+                      "word": "time ",
+                      "start": 99.75581811523438,
+                      "end": 99.95672729492188
+                    },
+                    {
+                      "word": "today ",
+                      "start": 99.95672729492188,
+                      "end": 100.17854541015625
+                    },
+                    {
+                      "word": "and ",
+                      "start": 100.17854541015625,
+                      "end": 100.2630908203125
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 100.2630908203125,
+                      "end": 100.42127270507812
+                    },
+                    {
+                      "word": "see ",
+                      "start": 100.42127270507812,
+                      "end": 100.54763647460938
+                    },
+                    {
+                      "word": "you ",
+                      "start": 100.54763647460938,
+                      "end": 100.664
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 100.664,
+                      "end": 100.99127270507813
+                    },
+                    {
+                      "word": "at ",
+                      "start": 100.99127270507813,
+                      "end": 101.07581811523437
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 101.07581811523437,
+                      "end": 101.244
+                    },
+                    {
+                      "word": "— ",
+                      "start": 101.244,
+                      "end": 101.59218188476562
+                    },
+                    {
+                      "word": "take ",
+                      "start": 101.59218188476562,
+                      "end": 102.194
+                    },
+                    {
+                      "word": "care, ",
+                      "start": 102.194,
+                      "end": 102.62672729492188
+                    },
+                    {
+                      "word": "bye ",
+                      "start": 102.62672729492188,
+                      "end": 102.81672729492188
+                    },
+                    {
+                      "word": "for ",
+                      "start": 102.81672729492188,
+                      "end": 102.954
+                    },
+                    {
+                      "word": "now.",
+                      "start": 102.954,
+                      "end": 103.28127270507812
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 30
+                  }
+                }
+              ],
+              "transcript_with_tool_calls": [
+                {
+                  "role": "agent",
+                  "content": "Hi Yagyang, it’s InstaSolar here — did you end up doing anything about solar yet or has life just been a bit full-on?",
+                  "words": [
+                    {
+                      "word": "Hi ",
+                      "start": 1.33845458984375,
+                      "end": 1.581181884765625
+                    },
+                    {
+                      "word": "Yagyang, ",
+                      "start": 1.581181884765625,
+                      "end": 2.119363525390625
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 2.119363525390625,
+                      "end": 2.3520908203125
+                    },
+                    {
+                      "word": "InstaSolar ",
+                      "start": 2.3520908203125,
+                      "end": 2.974818115234375
+                    },
+                    {
+                      "word": "here ",
+                      "start": 2.974818115234375,
+                      "end": 3.259363525390625
+                    },
+                    {
+                      "word": "— ",
+                      "start": 3.259363525390625,
+                      "end": 3.79754541015625
+                    },
+                    {
+                      "word": "did ",
+                      "start": 3.79754541015625,
+                      "end": 3.924818115234375
+                    },
+                    {
+                      "word": "you ",
+                      "start": 3.924818115234375,
+                      "end": 4.0720908203125
+                    },
+                    {
+                      "word": "end ",
+                      "start": 4.0720908203125,
+                      "end": 4.18845458984375
+                    },
+                    {
+                      "word": "up ",
+                      "start": 4.18845458984375,
+                      "end": 4.38845458984375
+                    },
+                    {
+                      "word": "doing ",
+                      "start": 4.38845458984375,
+                      "end": 4.6739091796875
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 4.6739091796875,
+                      "end": 4.93754541015625
+                    },
+                    {
+                      "word": "about ",
+                      "start": 4.93754541015625,
+                      "end": 5.233
+                    },
+                    {
+                      "word": "solar ",
+                      "start": 5.233,
+                      "end": 5.465727294921875
+                    },
+                    {
+                      "word": "yet ",
+                      "start": 5.465727294921875,
+                      "end": 5.613
+                    },
+                    {
+                      "word": "or ",
+                      "start": 5.613,
+                      "end": 5.750272705078125
+                    },
+                    {
+                      "word": "has ",
+                      "start": 5.750272705078125,
+                      "end": 5.961181884765625
+                    },
+                    {
+                      "word": "life ",
+                      "start": 5.961181884765625,
+                      "end": 6.109363525390625
+                    },
+                    {
+                      "word": "just ",
+                      "start": 6.109363525390625,
+                      "end": 6.256636474609375
+                    },
+                    {
+                      "word": "been ",
+                      "start": 6.256636474609375,
+                      "end": 6.309363525390625
+                    },
+                    {
+                      "word": "a ",
+                      "start": 6.309363525390625,
+                      "end": 6.46845458984375
+                    },
+                    {
+                      "word": "bit ",
+                      "start": 6.46845458984375,
+                      "end": 6.974818115234375
+                    },
+                    {
+                      "word": "full-on?",
+                      "start": 6.974818115234375,
+                      "end": 6.985666748046875
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 0
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Yes. It's been good. Actually, I was about to call you too. Let's book a meeting like we had discussed in our last meeting. ",
+                  "words": [
+                    {
+                      "word": "Yes. ",
+                      "start": 10.058,
+                      "end": 10.617999999999999
+                    },
+                    {
+                      "word": "It's ",
+                      "start": 10.617999999999999,
+                      "end": 10.937999
+                    },
+                    {
+                      "word": "been ",
+                      "start": 10.937999,
+                      "end": 11.177999999999999
+                    },
+                    {
+                      "word": "good. ",
+                      "start": 11.177999999999999,
+                      "end": 11.817998999999999
+                    },
+                    {
+                      "word": "Actually, ",
+                      "start": 12.218,
+                      "end": 12.617999999999999
+                    },
+                    {
+                      "word": "I ",
+                      "start": 12.617999999999999,
+                      "end": 12.697999999999999
+                    },
+                    {
+                      "word": "was ",
+                      "start": 12.697999999999999,
+                      "end": 12.857999
+                    },
+                    {
+                      "word": "about ",
+                      "start": 12.857999,
+                      "end": 13.017999999999999
+                    },
+                    {
+                      "word": "to ",
+                      "start": 13.017999999999999,
+                      "end": 13.097999999999999
+                    },
+                    {
+                      "word": "call ",
+                      "start": 13.097999999999999,
+                      "end": 13.338
+                    },
+                    {
+                      "word": "you ",
+                      "start": 13.338,
+                      "end": 13.498
+                    },
+                    {
+                      "word": "too. ",
+                      "start": 13.498,
+                      "end": 13.658
+                    },
+                    {
+                      "word": "Let's ",
+                      "start": 14.317998999999999,
+                      "end": 14.638
+                    },
+                    {
+                      "word": "book ",
+                      "start": 14.638,
+                      "end": 14.877999999999998
+                    },
+                    {
+                      "word": "a ",
+                      "start": 14.877999999999998,
+                      "end": 15.037999999999998
+                    },
+                    {
+                      "word": "meeting ",
+                      "start": 15.037999999999998,
+                      "end": 15.357999999999999
+                    },
+                    {
+                      "word": "like ",
+                      "start": 15.357999999999999,
+                      "end": 15.677999999999999
+                    },
+                    {
+                      "word": "we ",
+                      "start": 15.677999999999999,
+                      "end": 15.838
+                    },
+                    {
+                      "word": "had ",
+                      "start": 15.838,
+                      "end": 16.078
+                    },
+                    {
+                      "word": "discussed ",
+                      "start": 16.078,
+                      "end": 16.398
+                    },
+                    {
+                      "word": "in ",
+                      "start": 16.398,
+                      "end": 16.558
+                    },
+                    {
+                      "word": "our ",
+                      "start": 16.558,
+                      "end": 16.718
+                    },
+                    {
+                      "word": "last ",
+                      "start": 16.718,
+                      "end": 16.958
+                    },
+                    {
+                      "word": "meeting. ",
+                      "start": 16.958,
+                      "end": 17.278
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Nice ",
+                  "words": [
+                    {
+                      "word": "Nice ",
+                      "start": 18.348636474609375,
+                      "end": 18.581363525390625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 4
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "And just check if it would be feasible for me. ",
+                  "words": [
+                    {
+                      "word": "And ",
+                      "start": 18.038,
+                      "end": 18.438
+                    },
+                    {
+                      "word": "just ",
+                      "start": 18.438,
+                      "end": 18.758
+                    },
+                    {
+                      "word": "check ",
+                      "start": 18.758,
+                      "end": 18.998002
+                    },
+                    {
+                      "word": "if ",
+                      "start": 18.998002,
+                      "end": 19.318001
+                    },
+                    {
+                      "word": "it ",
+                      "start": 19.318001,
+                      "end": 19.398001
+                    },
+                    {
+                      "word": "would ",
+                      "start": 19.398001,
+                      "end": 19.478001
+                    },
+                    {
+                      "word": "be ",
+                      "start": 19.478001,
+                      "end": 19.638001
+                    },
+                    {
+                      "word": "feasible ",
+                      "start": 19.638001,
+                      "end": 20.038
+                    },
+                    {
+                      "word": "for ",
+                      "start": 20.038,
+                      "end": 20.278
+                    },
+                    {
+                      "word": "me. ",
+                      "start": 20.278,
+                      "end": 20.438
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Yeah, we can sort that and check if it properly stacks up for you. When in the week do you normally have a bit of time free, evenings or weekends?",
+                  "words": [
+                    {
+                      "word": "Yeah, ",
+                      "start": 21.929818115234376,
+                      "end": 22.19345458984375
+                    },
+                    {
+                      "word": "we ",
+                      "start": 22.19345458984375,
+                      "end": 22.2989091796875
+                    },
+                    {
+                      "word": "can ",
+                      "start": 22.2989091796875,
+                      "end": 22.436181884765624
+                    },
+                    {
+                      "word": "sort ",
+                      "start": 22.436181884765624,
+                      "end": 22.6370908203125
+                    },
+                    {
+                      "word": "that ",
+                      "start": 22.6370908203125,
+                      "end": 22.784363525390624
+                    },
+                    {
+                      "word": "and ",
+                      "start": 22.784363525390624,
+                      "end": 22.889818115234377
+                    },
+                    {
+                      "word": "check ",
+                      "start": 22.889818115234377,
+                      "end": 23.111636474609377
+                    },
+                    {
+                      "word": "if ",
+                      "start": 23.111636474609377,
+                      "end": 23.196181884765625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 23.196181884765625,
+                      "end": 23.291636474609376
+                    },
+                    {
+                      "word": "properly ",
+                      "start": 23.291636474609376,
+                      "end": 23.6289091796875
+                    },
+                    {
+                      "word": "stacks ",
+                      "start": 23.6289091796875,
+                      "end": 23.945272705078125
+                    },
+                    {
+                      "word": "up ",
+                      "start": 23.945272705078125,
+                      "end": 24.07254541015625
+                    },
+                    {
+                      "word": "for ",
+                      "start": 24.07254541015625,
+                      "end": 24.27254541015625
+                    },
+                    {
+                      "word": "you.",
+                      "start": 24.27254541015625,
+                      "end": 24.726181884765627
+                    },
+                    {
+                      "word": " When ",
+                      "start": 24.77785986328125,
+                      "end": 24.989677978515626
+                    },
+                    {
+                      "word": "in ",
+                      "start": 24.989677978515626,
+                      "end": 25.074223388671875
+                    },
+                    {
+                      "word": "the ",
+                      "start": 25.074223388671875,
+                      "end": 25.16876904296875
+                    },
+                    {
+                      "word": "week ",
+                      "start": 25.16876904296875,
+                      "end": 25.390587158203125
+                    },
+                    {
+                      "word": "do ",
+                      "start": 25.390587158203125,
+                      "end": 25.475132568359374
+                    },
+                    {
+                      "word": "you ",
+                      "start": 25.475132568359374,
+                      "end": 25.60149609375
+                    },
+                    {
+                      "word": "normally ",
+                      "start": 25.60149609375,
+                      "end": 25.91785986328125
+                    },
+                    {
+                      "word": "have ",
+                      "start": 25.91785986328125,
+                      "end": 26.076041748046876
+                    },
+                    {
+                      "word": "a ",
+                      "start": 26.076041748046876,
+                      "end": 26.129677978515623
+                    },
+                    {
+                      "word": "bit ",
+                      "start": 26.129677978515623,
+                      "end": 26.245132568359374
+                    },
+                    {
+                      "word": "of ",
+                      "start": 26.245132568359374,
+                      "end": 26.329677978515626
+                    },
+                    {
+                      "word": "time ",
+                      "start": 26.329677978515626,
+                      "end": 26.583314453125
+                    },
+                    {
+                      "word": "free, ",
+                      "start": 26.583314453125,
+                      "end": 27.026041748046875
+                    },
+                    {
+                      "word": "evenings ",
+                      "start": 27.026041748046875,
+                      "end": 27.490587158203127
+                    },
+                    {
+                      "word": "or ",
+                      "start": 27.490587158203127,
+                      "end": 27.596041748046876
+                    },
+                    {
+                      "word": "weekends?",
+                      "start": 27.596041748046876,
+                      "end": 28.324223388671875
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 6
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Tomorrow, two PM, I'm back. ",
+                  "words": [
+                    {
+                      "word": "Tomorrow, ",
+                      "start": 30.567999999999998,
+                      "end": 31.287999
+                    },
+                    {
+                      "word": "two ",
+                      "start": 31.368,
+                      "end": 31.528
+                    },
+                    {
+                      "word": "PM, ",
+                      "start": 31.528,
+                      "end": 31.848
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 31.848,
+                      "end": 32.087998000000006
+                    },
+                    {
+                      "word": "back. ",
+                      "start": 32.087998000000006,
+                      "end": 32.168
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Nice, tomorrow at 2pm works. Is that at your home address so we can check the roof properly?",
+                  "words": [
+                    {
+                      "word": "Nice, ",
+                      "start": 33.60163647460938,
+                      "end": 33.908
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 33.908,
+                      "end": 34.24527270507812
+                    },
+                    {
+                      "word": "at ",
+                      "start": 34.24527270507812,
+                      "end": 34.319818115234376
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 34.319818115234376,
+                      "end": 34.4989091796875
+                    },
+                    {
+                      "word": "works. ",
+                      "start": 34.4989091796875,
+                      "end": 34.74163647460937
+                    },
+                    {
+                      "word": "Is ",
+                      "start": 35.3644091796875,
+                      "end": 35.5325908203125
+                    },
+                    {
+                      "word": "that ",
+                      "start": 35.5325908203125,
+                      "end": 35.65986352539063
+                    },
+                    {
+                      "word": "at ",
+                      "start": 35.65986352539063,
+                      "end": 35.7225908203125
+                    },
+                    {
+                      "word": "your ",
+                      "start": 35.7225908203125,
+                      "end": 35.849863525390624
+                    },
+                    {
+                      "word": "home ",
+                      "start": 35.849863525390624,
+                      "end": 35.99713647460938
+                    },
+                    {
+                      "word": "address ",
+                      "start": 35.99713647460938,
+                      "end": 36.2825908203125
+                    },
+                    {
+                      "word": "so ",
+                      "start": 36.2825908203125,
+                      "end": 36.39804541015625
+                    },
+                    {
+                      "word": "we ",
+                      "start": 36.39804541015625,
+                      "end": 36.4825908203125
+                    },
+                    {
+                      "word": "can ",
+                      "start": 36.4825908203125,
+                      "end": 36.60986352539062
+                    },
+                    {
+                      "word": "check ",
+                      "start": 36.60986352539062,
+                      "end": 36.809863525390625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 36.809863525390625,
+                      "end": 36.8944091796875
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 36.8944091796875,
+                      "end": 37.09531811523438
+                    },
+                    {
+                      "word": "properly?",
+                      "start": 37.09531811523438,
+                      "end": 37.71804541015625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 9
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Yes. ",
+                  "words": [
+                    {
+                      "word": "Yes. ",
+                      "start": 38.448,
+                      "end": 38.768
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Perfect, I’ve got you in for tomorrow at 2pm at your place so we can check the roof and run the numbers. If you think of anything you want us to look at in particular, just tell me.",
+                  "words": [
+                    {
+                      "word": "Perfect, ",
+                      "start": 41.33981811523437,
+                      "end": 42.08981811523437
+                    },
+                    {
+                      "word": "I’ve ",
+                      "start": 42.08981811523437,
+                      "end": 42.30072729492188
+                    },
+                    {
+                      "word": "got ",
+                      "start": 42.30072729492188,
+                      "end": 42.4270908203125
+                    },
+                    {
+                      "word": "you ",
+                      "start": 42.4270908203125,
+                      "end": 42.53254541015625
+                    },
+                    {
+                      "word": "in ",
+                      "start": 42.53254541015625,
+                      "end": 42.638
+                    },
+                    {
+                      "word": "for ",
+                      "start": 42.638,
+                      "end": 42.77527270507812
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 42.77527270507812,
+                      "end": 43.10254541015625
+                    },
+                    {
+                      "word": "at ",
+                      "start": 43.10254541015625,
+                      "end": 43.198
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 43.198,
+                      "end": 43.3770908203125
+                    },
+                    {
+                      "word": "at ",
+                      "start": 43.3770908203125,
+                      "end": 43.630727294921876
+                    },
+                    {
+                      "word": "your ",
+                      "start": 43.630727294921876,
+                      "end": 43.71527270507813
+                    },
+                    {
+                      "word": "place ",
+                      "start": 43.71527270507813,
+                      "end": 43.88345458984375
+                    },
+                    {
+                      "word": "so ",
+                      "start": 43.88345458984375,
+                      "end": 44.12618188476562
+                    },
+                    {
+                      "word": "we ",
+                      "start": 44.12618188476562,
+                      "end": 44.25345458984375
+                    },
+                    {
+                      "word": "can ",
+                      "start": 44.25345458984375,
+                      "end": 44.338
+                    },
+                    {
+                      "word": "check ",
+                      "start": 44.338,
+                      "end": 44.464363525390624
+                    },
+                    {
+                      "word": "the ",
+                      "start": 44.464363525390624,
+                      "end": 44.686181884765624
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 44.686181884765624,
+                      "end": 44.780727294921874
+                    },
+                    {
+                      "word": "and ",
+                      "start": 44.780727294921874,
+                      "end": 45.00254541015625
+                    },
+                    {
+                      "word": "run ",
+                      "start": 45.00254541015625,
+                      "end": 45.108
+                    },
+                    {
+                      "word": "the ",
+                      "start": 45.108,
+                      "end": 45.256181884765624
+                    },
+                    {
+                      "word": "numbers. ",
+                      "start": 45.256181884765624,
+                      "end": 45.350727294921874
+                    },
+                    {
+                      "word": "If ",
+                      "start": 45.97986743164063,
+                      "end": 46.15986743164063
+                    },
+                    {
+                      "word": "you ",
+                      "start": 46.15986743164063,
+                      "end": 46.29714013671875
+                    },
+                    {
+                      "word": "think ",
+                      "start": 46.29714013671875,
+                      "end": 46.49714013671875
+                    },
+                    {
+                      "word": "of ",
+                      "start": 46.49714013671875,
+                      "end": 46.5925947265625
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 46.5925947265625,
+                      "end": 46.88804931640625
+                    },
+                    {
+                      "word": "you ",
+                      "start": 46.88804931640625,
+                      "end": 46.99350390625
+                    },
+                    {
+                      "word": "want ",
+                      "start": 46.99350390625,
+                      "end": 47.18350390625
+                    },
+                    {
+                      "word": "us ",
+                      "start": 47.18350390625,
+                      "end": 47.27804931640625
+                    },
+                    {
+                      "word": "to ",
+                      "start": 47.27804931640625,
+                      "end": 47.3625947265625
+                    },
+                    {
+                      "word": "look ",
+                      "start": 47.3625947265625,
+                      "end": 47.520776611328124
+                    },
+                    {
+                      "word": "at ",
+                      "start": 47.520776611328124,
+                      "end": 47.605322021484376
+                    },
+                    {
+                      "word": "in ",
+                      "start": 47.605322021484376,
+                      "end": 47.67895825195313
+                    },
+                    {
+                      "word": "particular, ",
+                      "start": 47.67895825195313,
+                      "end": 48.44986743164063
+                    },
+                    {
+                      "word": "just ",
+                      "start": 48.44986743164063,
+                      "end": 48.650776611328126
+                    },
+                    {
+                      "word": "tell ",
+                      "start": 48.650776611328126,
+                      "end": 48.861685546875
+                    },
+                    {
+                      "word": "me.",
+                      "start": 48.861685546875,
+                      "end": 49.209867431640625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 11
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "I think that's it. ",
+                  "words": [
+                    {
+                      "word": "I ",
+                      "start": 51.047997,
+                      "end": 51.288000000000004
+                    },
+                    {
+                      "word": "think ",
+                      "start": 51.288000000000004,
+                      "end": 51.448
+                    },
+                    {
+                      "word": "that's ",
+                      "start": 51.448,
+                      "end": 51.768
+                    },
+                    {
+                      "word": "it. ",
+                      "start": 51.768,
+                      "end": 51.848000000000006
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Vigor Ecom. Look after everything. I don't Mhmm. It's the right shift for me. Think I'm interested too. Yeah. That's good. ",
+                  "words": [
+                    {
+                      "word": "Vigor ",
+                      "start": 52.887997000000006,
+                      "end": 53.368
+                    },
+                    {
+                      "word": "Ecom. ",
+                      "start": 53.368,
+                      "end": 53.688
+                    },
+                    {
+                      "word": "Look ",
+                      "start": 53.968003,
+                      "end": 54.288003
+                    },
+                    {
+                      "word": "after ",
+                      "start": 54.288003,
+                      "end": 54.528000000000006
+                    },
+                    {
+                      "word": "everything. ",
+                      "start": 54.528000000000006,
+                      "end": 55.248000000000005
+                    },
+                    {
+                      "word": "I ",
+                      "start": 55.568000000000005,
+                      "end": 55.728
+                    },
+                    {
+                      "word": "don't ",
+                      "start": 55.728,
+                      "end": 55.888000000000005
+                    },
+                    {
+                      "word": "Mhmm. ",
+                      "start": 56.048,
+                      "end": 56.368
+                    },
+                    {
+                      "word": "It's ",
+                      "start": 56.448002,
+                      "end": 56.768002
+                    },
+                    {
+                      "word": "the ",
+                      "start": 56.768002,
+                      "end": 56.848000000000006
+                    },
+                    {
+                      "word": "right ",
+                      "start": 56.848000000000006,
+                      "end": 57.088
+                    },
+                    {
+                      "word": "shift ",
+                      "start": 57.088,
+                      "end": 57.248000000000005
+                    },
+                    {
+                      "word": "for ",
+                      "start": 57.248000000000005,
+                      "end": 57.488
+                    },
+                    {
+                      "word": "me. ",
+                      "start": 57.488,
+                      "end": 57.648
+                    },
+                    {
+                      "word": "Think ",
+                      "start": 58.148003,
+                      "end": 58.388000000000005
+                    },
+                    {
+                      "word": "I'm ",
+                      "start": 58.388000000000005,
+                      "end": 58.628003
+                    },
+                    {
+                      "word": "interested ",
+                      "start": 58.628003,
+                      "end": 58.948002
+                    },
+                    {
+                      "word": "too. ",
+                      "start": 58.948002,
+                      "end": 59.188
+                    },
+                    {
+                      "word": "Yeah. ",
+                      "start": 59.188,
+                      "end": 59.508
+                    },
+                    {
+                      "word": "That's ",
+                      "start": 59.508,
+                      "end": 59.668
+                    },
+                    {
+                      "word": "good. ",
+                      "start": 59.668,
+                      "end": 59.908
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Okay, sounds like you’re keen and want to make sure it’s the right move and that everything’s handled. At the visit tomorrow we’ll check the roof, your usage and run proper numbers so you can see clearly if it works for you — anything specific you’re unsure about right now?",
+                  "words": [
+                    {
+                      "word": "Okay, ",
+                      "start": 61.85772729492187,
+                      "end": 62.438636474609375
+                    },
+                    {
+                      "word": "sounds ",
+                      "start": 62.438636474609375,
+                      "end": 62.72318188476562
+                    },
+                    {
+                      "word": "like ",
+                      "start": 62.72318188476562,
+                      "end": 62.87136352539063
+                    },
+                    {
+                      "word": "you’re ",
+                      "start": 62.87136352539063,
+                      "end": 63.02954541015625
+                    },
+                    {
+                      "word": "keen ",
+                      "start": 63.02954541015625,
+                      "end": 63.29318188476562
+                    },
+                    {
+                      "word": "and ",
+                      "start": 63.29318188476562,
+                      "end": 63.40954541015625
+                    },
+                    {
+                      "word": "want ",
+                      "start": 63.40954541015625,
+                      "end": 63.56772729492187
+                    },
+                    {
+                      "word": "to ",
+                      "start": 63.56772729492187,
+                      "end": 63.652272705078126
+                    },
+                    {
+                      "word": "make ",
+                      "start": 63.652272705078126,
+                      "end": 63.81045458984375
+                    },
+                    {
+                      "word": "sure ",
+                      "start": 63.81045458984375,
+                      "end": 64.01045458984375
+                    },
+                    {
+                      "word": "it’s ",
+                      "start": 64.01045458984375,
+                      "end": 64.15863647460938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 64.15863647460938,
+                      "end": 64.2540908203125
+                    },
+                    {
+                      "word": "right ",
+                      "start": 64.2540908203125,
+                      "end": 64.475
+                    },
+                    {
+                      "word": "move ",
+                      "start": 64.475,
+                      "end": 64.71772729492187
+                    },
+                    {
+                      "word": "and ",
+                      "start": 64.71772729492187,
+                      "end": 64.845
+                    },
+                    {
+                      "word": "that ",
+                      "start": 64.845,
+                      "end": 64.97136352539063
+                    },
+                    {
+                      "word": "everything’s ",
+                      "start": 64.97136352539063,
+                      "end": 65.30954541015625
+                    },
+                    {
+                      "word": "handled. ",
+                      "start": 65.30954541015625,
+                      "end": 65.90045458984375
+                    },
+                    {
+                      "word": "At ",
+                      "start": 65.91732568359375,
+                      "end": 66.08550756835938
+                    },
+                    {
+                      "word": "the ",
+                      "start": 66.08550756835938,
+                      "end": 66.20187109375
+                    },
+                    {
+                      "word": "visit ",
+                      "start": 66.20187109375,
+                      "end": 66.47641674804687
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 66.47641674804687,
+                      "end": 66.813689453125
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 66.813689453125,
+                      "end": 66.9827802734375
+                    },
+                    {
+                      "word": "check ",
+                      "start": 66.9827802734375,
+                      "end": 67.1727802734375
+                    },
+                    {
+                      "word": "the ",
+                      "start": 67.1727802734375,
+                      "end": 67.27823486328126
+                    },
+                    {
+                      "word": "roof, ",
+                      "start": 67.27823486328126,
+                      "end": 67.70096215820313
+                    },
+                    {
+                      "word": "your ",
+                      "start": 67.70096215820313,
+                      "end": 67.9227802734375
+                    },
+                    {
+                      "word": "usage ",
+                      "start": 67.9227802734375,
+                      "end": 68.30187109375
+                    },
+                    {
+                      "word": "and ",
+                      "start": 68.30187109375,
+                      "end": 68.45005297851563
+                    },
+                    {
+                      "word": "run ",
+                      "start": 68.45005297851563,
+                      "end": 68.68187109375
+                    },
+                    {
+                      "word": "proper ",
+                      "start": 68.68187109375,
+                      "end": 68.96732568359376
+                    },
+                    {
+                      "word": "numbers ",
+                      "start": 68.96732568359376,
+                      "end": 69.29459838867187
+                    },
+                    {
+                      "word": "so ",
+                      "start": 69.29459838867187,
+                      "end": 69.43187109375
+                    },
+                    {
+                      "word": "you ",
+                      "start": 69.43187109375,
+                      "end": 69.53732568359375
+                    },
+                    {
+                      "word": "can ",
+                      "start": 69.53732568359375,
+                      "end": 69.68459838867187
+                    },
+                    {
+                      "word": "see ",
+                      "start": 69.68459838867187,
+                      "end": 69.88550756835937
+                    },
+                    {
+                      "word": "clearly ",
+                      "start": 69.88550756835937,
+                      "end": 70.25459838867188
+                    },
+                    {
+                      "word": "if ",
+                      "start": 70.25459838867188,
+                      "end": 70.36005297851563
+                    },
+                    {
+                      "word": "it ",
+                      "start": 70.36005297851563,
+                      "end": 70.44459838867188
+                    },
+                    {
+                      "word": "works ",
+                      "start": 70.44459838867188,
+                      "end": 70.67732568359375
+                    },
+                    {
+                      "word": "for ",
+                      "start": 70.67732568359375,
+                      "end": 70.803689453125
+                    },
+                    {
+                      "word": "you ",
+                      "start": 70.803689453125,
+                      "end": 71.01459838867187
+                    },
+                    {
+                      "word": "— ",
+                      "start": 71.01459838867187,
+                      "end": 72.1227802734375
+                    },
+                    {
+                      "word": "anything ",
+                      "start": 72.1227802734375,
+                      "end": 72.54550756835937
+                    },
+                    {
+                      "word": "specific ",
+                      "start": 72.54550756835937,
+                      "end": 72.75641674804687
+                    },
+                    {
+                      "word": "you’re ",
+                      "start": 72.75641674804687,
+                      "end": 73.11550756835938
+                    },
+                    {
+                      "word": "unsure ",
+                      "start": 73.11550756835938,
+                      "end": 73.34732568359375
+                    },
+                    {
+                      "word": "about ",
+                      "start": 73.34732568359375,
+                      "end": 73.54823486328125
+                    },
+                    {
+                      "word": "right ",
+                      "start": 73.54823486328125,
+                      "end": 73.92823486328125
+                    },
+                    {
+                      "word": "now?",
+                      "start": 73.94375,
+                      "end": 73.94375
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 20
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Not really. We've already discussed all of the things. We're just gonna smooth things. It'll save you money and everything. ",
+                  "words": [
+                    {
+                      "word": "Not ",
+                      "start": 75.27799999999999,
+                      "end": 75.598
+                    },
+                    {
+                      "word": "really. ",
+                      "start": 75.598,
+                      "end": 75.838
+                    },
+                    {
+                      "word": "We've ",
+                      "start": 75.838,
+                      "end": 76.07799999999999
+                    },
+                    {
+                      "word": "already ",
+                      "start": 76.07799999999999,
+                      "end": 76.237996
+                    },
+                    {
+                      "word": "discussed ",
+                      "start": 76.237996,
+                      "end": 76.55799999999999
+                    },
+                    {
+                      "word": "all ",
+                      "start": 76.55799999999999,
+                      "end": 76.798
+                    },
+                    {
+                      "word": "of ",
+                      "start": 76.798,
+                      "end": 76.878
+                    },
+                    {
+                      "word": "the ",
+                      "start": 76.878,
+                      "end": 76.958
+                    },
+                    {
+                      "word": "things. ",
+                      "start": 76.958,
+                      "end": 77.118
+                    },
+                    {
+                      "word": "We're ",
+                      "start": 77.448,
+                      "end": 77.84800399999999
+                    },
+                    {
+                      "word": "just ",
+                      "start": 77.84800399999999,
+                      "end": 78.088
+                    },
+                    {
+                      "word": "gonna ",
+                      "start": 78.088,
+                      "end": 78.16799999999999
+                    },
+                    {
+                      "word": "smooth ",
+                      "start": 78.16799999999999,
+                      "end": 78.488
+                    },
+                    {
+                      "word": "things. ",
+                      "start": 78.488,
+                      "end": 78.80799999999999
+                    },
+                    {
+                      "word": "It'll ",
+                      "start": 78.80799999999999,
+                      "end": 79.048
+                    },
+                    {
+                      "word": "save ",
+                      "start": 79.048,
+                      "end": 79.208
+                    },
+                    {
+                      "word": "you ",
+                      "start": 79.208,
+                      "end": 79.368
+                    },
+                    {
+                      "word": "money ",
+                      "start": 79.368,
+                      "end": 79.60799999999999
+                    },
+                    {
+                      "word": "and ",
+                      "start": 79.60799999999999,
+                      "end": 79.768
+                    },
+                    {
+                      "word": "everything. ",
+                      "start": 79.768,
+                      "end": 80.008
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "I think it's just a good thing to let the ",
+                  "words": [
+                    {
+                      "word": "I ",
+                      "start": 80.958,
+                      "end": 81.198
+                    },
+                    {
+                      "word": "think ",
+                      "start": 81.198,
+                      "end": 81.35799999999999
+                    },
+                    {
+                      "word": "it's ",
+                      "start": 81.35799999999999,
+                      "end": 81.518
+                    },
+                    {
+                      "word": "just ",
+                      "start": 81.518,
+                      "end": 81.678
+                    },
+                    {
+                      "word": "a ",
+                      "start": 81.678,
+                      "end": 81.758
+                    },
+                    {
+                      "word": "good ",
+                      "start": 81.758,
+                      "end": 81.917996
+                    },
+                    {
+                      "word": "thing ",
+                      "start": 81.917996,
+                      "end": 82.07799999999999
+                    },
+                    {
+                      "word": "to ",
+                      "start": 82.07799999999999,
+                      "end": 82.318
+                    },
+                    {
+                      "word": "let ",
+                      "start": 82.318,
+                      "end": 82.478
+                    },
+                    {
+                      "word": "the ",
+                      "start": 82.478,
+                      "end": 82.63799999999999
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "Sounds like we’re on the same page then. We’ll keep it simple tomorrow at 2pm, go over the roof and numbers, and you can just see it all laid out clearly.",
+                  "words": [
+                    {
+                      "word": "Sounds ",
+                      "start": 86.70672729492188,
+                      "end": 87.00218188476562
+                    },
+                    {
+                      "word": "like ",
+                      "start": 87.00218188476562,
+                      "end": 87.17127270507812
+                    },
+                    {
+                      "word": "we’re ",
+                      "start": 87.17127270507812,
+                      "end": 87.31854541015625
+                    },
+                    {
+                      "word": "on ",
+                      "start": 87.31854541015625,
+                      "end": 87.4030908203125
+                    },
+                    {
+                      "word": "the ",
+                      "start": 87.4030908203125,
+                      "end": 87.49854541015625
+                    },
+                    {
+                      "word": "same ",
+                      "start": 87.49854541015625,
+                      "end": 87.69854541015626
+                    },
+                    {
+                      "word": "page ",
+                      "start": 87.69854541015626,
+                      "end": 87.984
+                    },
+                    {
+                      "word": "then. ",
+                      "start": 87.984,
+                      "end": 88.42672729492188
+                    },
+                    {
+                      "word": "We’ll ",
+                      "start": 88.47890161132813,
+                      "end": 88.6907197265625
+                    },
+                    {
+                      "word": "keep ",
+                      "start": 88.6907197265625,
+                      "end": 88.8807197265625
+                    },
+                    {
+                      "word": "it ",
+                      "start": 88.8807197265625,
+                      "end": 88.97526513671875
+                    },
+                    {
+                      "word": "simple ",
+                      "start": 88.97526513671875,
+                      "end": 89.28162890625
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 89.28162890625,
+                      "end": 89.60890161132812
+                    },
+                    {
+                      "word": "at ",
+                      "start": 89.60890161132812,
+                      "end": 89.71435595703124
+                    },
+                    {
+                      "word": "2pm, ",
+                      "start": 89.71435595703124,
+                      "end": 89.93617431640625
+                    },
+                    {
+                      "word": "go ",
+                      "start": 89.93617431640625,
+                      "end": 90.62162890625
+                    },
+                    {
+                      "word": "over ",
+                      "start": 90.62162890625,
+                      "end": 90.81162890625
+                    },
+                    {
+                      "word": "the ",
+                      "start": 90.81162890625,
+                      "end": 91.00162890625
+                    },
+                    {
+                      "word": "roof ",
+                      "start": 91.00162890625,
+                      "end": 91.09708325195312
+                    },
+                    {
+                      "word": "and ",
+                      "start": 91.09708325195312,
+                      "end": 91.29708325195313
+                    },
+                    {
+                      "word": "numbers, ",
+                      "start": 91.29708325195313,
+                      "end": 91.40253784179687
+                    },
+                    {
+                      "word": "and ",
+                      "start": 91.40253784179687,
+                      "end": 91.82526513671876
+                    },
+                    {
+                      "word": "you ",
+                      "start": 91.82526513671876,
+                      "end": 91.99435595703125
+                    },
+                    {
+                      "word": "can ",
+                      "start": 91.99435595703125,
+                      "end": 92.099810546875
+                    },
+                    {
+                      "word": "just ",
+                      "start": 92.099810546875,
+                      "end": 92.22617431640624
+                    },
+                    {
+                      "word": "see ",
+                      "start": 92.22617431640624,
+                      "end": 92.39526513671875
+                    },
+                    {
+                      "word": "it ",
+                      "start": 92.39526513671875,
+                      "end": 92.55344702148437
+                    },
+                    {
+                      "word": "all ",
+                      "start": 92.55344702148437,
+                      "end": 92.64799243164063
+                    },
+                    {
+                      "word": "laid ",
+                      "start": 92.64799243164063,
+                      "end": 92.81708325195312
+                    },
+                    {
+                      "word": "out ",
+                      "start": 92.81708325195312,
+                      "end": 93.01799243164062
+                    },
+                    {
+                      "word": "clearly.",
+                      "start": 93.01799243164062,
+                      "end": 93.17617431640625
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 27
+                  }
+                },
+                {
+                  "role": "user",
+                  "content": "Okay. Thank you. ",
+                  "words": [
+                    {
+                      "word": "Okay. ",
+                      "start": 95.158,
+                      "end": 95.63800499999999
+                    },
+                    {
+                      "word": "Thank ",
+                      "start": 95.63800499999999,
+                      "end": 95.798
+                    },
+                    {
+                      "word": "you. ",
+                      "start": 95.798,
+                      "end": 95.958005
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": "Bye. ",
+                  "words": [
+                    {
+                      "word": "Bye. ",
+                      "start": 96.478,
+                      "end": 96.798
+                    }
+                  ]
+                },
+                {
+                  "role": "agent",
+                  "content": "No problem at all, thanks for your time today and we’ll see you tomorrow at 2pm — take care, bye for now.",
+                  "words": [
+                    {
+                      "word": "No ",
+                      "start": 98.05672729492187,
+                      "end": 98.23581811523438
+                    },
+                    {
+                      "word": "problem ",
+                      "start": 98.23581811523438,
+                      "end": 98.54218188476563
+                    },
+                    {
+                      "word": "at ",
+                      "start": 98.54218188476563,
+                      "end": 98.67945458984374
+                    },
+                    {
+                      "word": "all, ",
+                      "start": 98.67945458984374,
+                      "end": 99.27036352539062
+                    },
+                    {
+                      "word": "thanks ",
+                      "start": 99.27036352539062,
+                      "end": 99.524
+                    },
+                    {
+                      "word": "for ",
+                      "start": 99.524,
+                      "end": 99.61854541015624
+                    },
+                    {
+                      "word": "your ",
+                      "start": 99.61854541015624,
+                      "end": 99.75581811523438
+                    },
+                    {
+                      "word": "time ",
+                      "start": 99.75581811523438,
+                      "end": 99.95672729492188
+                    },
+                    {
+                      "word": "today ",
+                      "start": 99.95672729492188,
+                      "end": 100.17854541015625
+                    },
+                    {
+                      "word": "and ",
+                      "start": 100.17854541015625,
+                      "end": 100.2630908203125
+                    },
+                    {
+                      "word": "we’ll ",
+                      "start": 100.2630908203125,
+                      "end": 100.42127270507812
+                    },
+                    {
+                      "word": "see ",
+                      "start": 100.42127270507812,
+                      "end": 100.54763647460938
+                    },
+                    {
+                      "word": "you ",
+                      "start": 100.54763647460938,
+                      "end": 100.664
+                    },
+                    {
+                      "word": "tomorrow ",
+                      "start": 100.664,
+                      "end": 100.99127270507813
+                    },
+                    {
+                      "word": "at ",
+                      "start": 100.99127270507813,
+                      "end": 101.07581811523437
+                    },
+                    {
+                      "word": "2pm ",
+                      "start": 101.07581811523437,
+                      "end": 101.244
+                    },
+                    {
+                      "word": "— ",
+                      "start": 101.244,
+                      "end": 101.59218188476562
+                    },
+                    {
+                      "word": "take ",
+                      "start": 101.59218188476562,
+                      "end": 102.194
+                    },
+                    {
+                      "word": "care, ",
+                      "start": 102.194,
+                      "end": 102.62672729492188
+                    },
+                    {
+                      "word": "bye ",
+                      "start": 102.62672729492188,
+                      "end": 102.81672729492188
+                    },
+                    {
+                      "word": "for ",
+                      "start": 102.81672729492188,
+                      "end": 102.954
+                    },
+                    {
+                      "word": "now.",
+                      "start": 102.954,
+                      "end": 103.28127270507812
+                    }
+                  ],
+                  "metadata": {
+                    "response_id": 30
+                  }
+                },
+                {
+                  "role": "tool_call_invocation",
+                  "tool_call_id": "bcee671b20ca9343",
+                  "name": "end_call",
+                  "arguments": "{\"execution_message\":\"No problem at all, thanks for your time today and we’ll see you tomorrow at 2pm — take care, bye for now.\"}",
+                  "time_sec": 103.303,
+                  "type": "end_call"
+                }
+              ],
+              "recording_url": "https://dxc03zgurdly9.cloudfront.net/9fe5d0a58e1707d4e7a40cb3db3bccf13fb3e184a376c189ba180045b21e5fc4/recording.wav",
+              "recording_multi_channel_url": "https://dxc03zgurdly9.cloudfront.net/9fe5d0a58e1707d4e7a40cb3db3bccf13fb3e184a376c189ba180045b21e5fc4/recording_multichannel.wav",
+              "public_log_url": "https://dxc03zgurdly9.cloudfront.net/9fe5d0a58e1707d4e7a40cb3db3bccf13fb3e184a376c189ba180045b21e5fc4/public.log",
+              "disconnection_reason": "agent_hangup",
+              "latency": {
+                "llm": {
+                  "p50": 756.5,
+                  "p90": 1189.4000000000003,
+                  "p95": 1299.75,
+                  "p99": 1511.1899999999998,
+                  "min": 523,
+                  "max": 1566,
+                  "num": 22,
+                  "values": [
+                    816,
+                    1305,
+                    1566,
+                    632,
+                    754,
+                    682,
+                    622,
+                    1200,
+                    1094,
+                    523,
+                    585,
+                    695,
+                    668,
+                    599,
+                    1091,
+                    880,
+                    936,
+                    833,
+                    659,
+                    1080,
+                    710,
+                    759
+                  ]
+                },
+                "e2e": {
+                  "p50": 1460,
+                  "p90": 2820.4000000000005,
+                  "p95": 3338.199999999999,
+                  "p99": 3752.439999999999,
+                  "min": 997,
+                  "max": 3856,
+                  "num": 7,
+                  "values": [
+                    997,
+                    1460,
+                    1360,
+                    2130,
+                    1897,
+                    3856,
+                    1206
+                  ]
+                },
+                "tts": {
+                  "p50": 258.5,
+                  "p90": 384.0000000000001,
+                  "p95": 408.9,
+                  "p99": 414.74,
+                  "min": 184,
+                  "max": 416,
+                  "num": 22,
+                  "values": [
+                    416,
+                    298,
+                    331,
+                    184,
+                    263,
+                    218,
+                    225,
+                    388,
+                    324,
+                    254,
+                    204,
+                    248,
+                    222,
+                    212,
+                    308,
+                    335,
+                    250,
+                    209,
+                    309,
+                    348,
+                    235,
+                    410
+                  ]
+                },
+                "asr": {
+                  "p50": 42.62539999999717,
+                  "p90": 64.00089999999909,
+                  "p95": 84.01040000000637,
+                  "p99": 508.4671099999905,
+                  "min": 0,
+                  "max": 1529.625,
+                  "num": 83,
+                  "values": [
+                    42.62499999999818,
+                    42.6247000000003,
+                    42.625,
+                    21.3125,
+                    42.625199999998586,
+                    21.31209999999919,
+                    42.625,
+                    42.625,
+                    21.37449999999808,
+                    21.374799999999595,
+                    42.68759999999929,
+                    42.6869999999999,
+                    21.374800000001414,
+                    42.6875,
+                    42.68790000000081,
+                    42.688200000000506,
+                    42.68649999999616,
+                    42.626460000003135,
+                    42.62680000000182,
+                    42.62520000000222,
+                    42.62550000000192,
+                    0.000800000001618173,
+                    64.0010000000002,
+                    61.62520000000222,
+                    0.0005000000019208528,
+                    0,
+                    21.311600000000908,
+                    0,
+                    1529.625,
+                    42.6877999999997,
+                    0.0005999999957566615,
+                    19.00079999999798,
+                    64,
+                    42.62539999999717,
+                    21.31319999999687,
+                    0,
+                    0,
+                    0.0003000000069732778,
+                    21.372699999999895,
+                    42.68550000000687,
+                    21.37329999999929,
+                    284.3104999999996,
+                    42.6903999999995,
+                    21.374400000000605,
+                    21.374699999993027,
+                    21.375599999999395,
+                    21.375999999996566,
+                    21.37619999999879,
+                    21.31199999999808,
+                    42.68739999999525,
+                    42.68769999999495,
+                    72.3122000000003,
+                    42.62579999999434,
+                    21.313600000001315,
+                    42.62639999999374,
+                    21.31420000000071,
+                    42.62699999999313,
+                    21.314800000000105,
+                    62.3125,
+                    42.68730000000505,
+                    42.68760000000475,
+                    64.00049999999464,
+                    0.0005000000091968104,
+                    42.68850000000384,
+                    64.00149999999849,
+                    21.378800000005867,
+                    21.379099999991013,
+                    42.69190000000526,
+                    42.684599999993225,
+                    21.372400000007474,
+                    42.68520000000717,
+                    42.68549999999232,
+                    57.00149999999849,
+                    63.99710000000778,
+                    63.997400000007474,
+                    85.31020000000717,
+                    85.31050000000687,
+                    85.31080000000657,
+                    69.00209999999788,
+                    42.692699999999604,
+                    0.005499999984749593,
+                    0.005799999998998828,
+                    0
+                  ]
+                }
+              },
+              "metadata": {
+                "firstName": "Yagyang",
+                "person_name": "Yagyang Shah",
+                "address": "Yagyang Shah",
+                "deal_id": "30"
+              },
+              "call_cost": {
+                "product_costs": [
+                  {
+                    "product": "retell_voice_engine",
+                    "unit_price": 0.0916667,
+                    "cost": 9.5333333
+                  },
+                  {
+                    "product": "elevenlabs_tts_03_2026",
+                    "unit_price": 0.0666667,
+                    "cost": 6.9333333
+                  },
+                  {
+                    "product": "gpt_5_1",
+                    "unit_price": 0.0666667,
+                    "cost": 6.9333333
+                  },
+                  {
+                    "product": "background_voice_cancellation",
+                    "unit_price": 0.0083333,
+                    "cost": 0.8666667
+                  }
+                ],
+                "total_duration_seconds": 104,
+                "total_duration_unit_price": 0.2333333,
+                "combined_cost": 24.2666666
+              },
+              "call_analysis": {
+                "call_summary": "The agent and user discussed scheduling a follow-up meeting to assess the feasibility of solar installation. They agreed on a meeting for tomorrow at 2 PM at the user's home to check the roof and review the numbers. The user expressed interest and satisfaction with the plan, and the call ended positively with confirmation of the appointment.",
+                "in_voicemail": false,
+                "user_sentiment": "Positive",
+                "call_successful": true,
+                "custom_analysis_data": {}
+              },
+              "data_storage_setting": "everything",
+              "opt_in_signed_url": false,
+              "llm_token_usage": {
+                "values": [
+                  2138,
+                  2160,
+                  2164,
+                  2174,
+                  2187,
+                  2205,
+                  2205,
+                  2247,
+                  2250,
+                  2253,
+                  2284,
+                  2284,
+                  2340,
+                  2348,
+                  2353,
+                  2353,
+                  2363,
+                  2364,
+                  2371,
+                  2374,
+                  2374,
+                  2450,
+                  2456,
+                  2457,
+                  2464,
+                  2463,
+                  2474,
+                  2476,
+                  2523,
+                  2526,
+                  2531
+                ],
+                "average": 2342.2903225806454,
+                "num_requests": 31
+              },
+              "tool_calls": [
+                {
+                  "tool_call_id": "bcee671b20ca9343",
+                  "name": "end_call",
+                  "type": "end_call",
+                  "start_time_sec": 103.303
+                }
+              ],
+              "from_number": "+447418372871",
+              "to_number": "+447460184351",
+              "direction": "outbound"
+            },
+            "event_timestamp": 1775650446397
+          },
+          "webhookUrl": "https://ys18.app.n8n.cloud/webhook/retell-callback",
+          "executionMode": "production"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Get many deals": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "If6",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Edit Fields1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Update a deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields1": {
+      "main": [
+        [
+          {
+            "node": "Update a deal1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many deals1": {
+      "main": [
+        [
+          {
+            "node": "Split Out1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out1": {
+      "main": [
+        [
+          {
+            "node": "If3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If3": {
+      "main": [
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an SMS": {
+      "main": [
+        [
+          {
+            "node": "Update a deal5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If4": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search a person": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Search a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request2": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields3": {
+      "main": [
+        [
+          {
+            "node": "If5",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an SMS1": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pipedrive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get many deals1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar Trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields4": {
+      "main": [
+        [
+          {
+            "node": "Search a person1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search a person1": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request3": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields5": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields6": {
+      "main": [
+        [
+          {
+            "node": "Update a deal3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update a deal3": {
+      "main": [
+        [
+          {
+            "node": "Create a note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a note": {
+      "main": [
+        [
+          {
+            "node": "Send a message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message1": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If5": {
+      "main": [
+        [
+          {
+            "node": "Update a deal4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update a deal5": {
+      "main": [
+        [
+          {
+            "node": "Update a deal2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Update a deal6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If6": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get many deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "If7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If7": {
+      "main": [
+        [
+          {
+            "node": "Get many deals2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get many deals3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many deals2": {
+      "main": [
+        [
+          {
+            "node": "Get a deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a deal": {
+      "main": [
+        [
+          {
+            "node": "Send a message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many deals3": {
+      "main": [
+        [
+          {
+            "node": "Update a deal7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8ce18b80-fe95-41d5-8a92-3f9620c6ecfe",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "wDKoRHzKOVRC3h16",
+  "tags": []
+}

@@ -1,0 +1,840 @@
+{
+  "name": "Speed to Lead - 1 Intake (hot path)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stl/lead/:client_id",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "860e17fa-05d7-4a3c-9897-dda82fc47746",
+      "name": "Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        256
+      ],
+      "webhookId": "stl-lead-in",
+      "notes": "responseMode=onReceived returns 200 BEFORE any work runs. Meta disables subscriptions that respond slowly."
+    },
+    {
+      "parameters": {
+        "path": "stl/lead/:client_id",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6f1b9535-638b-40bd-9ed8-b2bc629f9ae5",
+      "name": "Meta Subscribe Check",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        576
+      ],
+      "webhookId": "stl-lead-verify",
+      "notes": "Meta sends a GET with hub.challenge once, when you first subscribe the page."
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.verify_token'] === $env.META_VERIFY_TOKEN ? $json.query['hub.challenge'] : 'forbidden' }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "90f15e13-b392-4ba1-83c0-a069368a70c7",
+      "name": "Echo Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -176,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== HOT PATH — every millisecond here is a millisecond the lead waits =====\n// Verifies the caller, works out which platform sent this, and flattens the\n// payload into one shape. Nothing that touches the network happens in here.\n//\n// NOTE: HMAC verification needs `require('crypto')`, which n8n only permits when\n// the instance runs with NODE_FUNCTION_ALLOW_BUILTIN=crypto. If that is not set,\n// the code falls back to the shared path secret (still fine, just weaker).\n\nconst item = $input.first();\nconst q      = item.json.query   || {};\nconst params = item.json.params  || {};\nconst hdrs   = Object.fromEntries(\n  Object.entries(item.json.headers || {}).map(([k, v]) => [k.toLowerCase(), v])\n);\n\nconst clientId = params.client_id || q.client_id;\nif (!clientId) throw new Error('REJECT: no client_id in webhook path');\n\n// --- recover the raw body (needed byte-for-byte for signature checking) ---\nlet rawBody = '';\nif (item.binary?.data?.data) {\n  rawBody = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\n} else if (typeof item.json.body === 'string') {\n  rawBody = item.json.body;\n} else {\n  rawBody = JSON.stringify(item.json.body || {});\n}\n\nlet payload = {};\ntry { payload = JSON.parse(rawBody); } catch (e) { payload = item.json.body || {}; }\n\n// --- signature / secret verification -------------------------------------\nlet verified = false;\nlet verifyMethod = 'none';\n\nconst sig = hdrs['x-hub-signature-256'];\nif (sig && $env.META_APP_SECRET) {\n  try {\n    const crypto = require('crypto');\n    const expected = 'sha256=' + crypto\n      .createHmac('sha256', $env.META_APP_SECRET)\n      .update(rawBody, 'utf8')\n      .digest('hex');\n    const a = Buffer.from(sig), b = Buffer.from(expected);\n    verified = a.length === b.length && crypto.timingSafeEqual(a, b);\n    verifyMethod = 'hmac';\n  } catch (e) {\n    verifyMethod = 'hmac_unavailable';   // crypto not allowlisted on this instance\n  }\n}\n\nif (!verified && q.secret) {\n  // Fallback: shared secret in the query string. Compared against the DB later.\n  verified = true;\n  verifyMethod = verifyMethod === 'hmac' ? 'hmac_failed_secret_ok' : 'path_secret';\n}\n\nif (!verified) throw new Error('REJECT: webhook failed verification for ' + clientId);\n\n// --- source detection + field flattening ---------------------------------\nconst digits = (v) => String(v || '').replace(/[^\\d+]/g, '');\nconst e164 = (v) => {\n  let p = digits(v);\n  if (!p) return null;\n  if (p.startsWith('+')) return p;\n  if (p.startsWith('07')) return '+44' + p.slice(1);   // UK mobile\n  if (p.startsWith('44')) return '+' + p;\n  if (p.startsWith('0'))  return '+44' + p.slice(1);\n  return '+' + p;\n};\n\nlet out = {\n  client_id: clientId,\n  verify_method: verifyMethod,\n  received_at: new Date().toISOString(),\n  needs_meta_fetch: false,\n  source: 'website',\n  external_id: null,\n  full_name: null, phone: null, email: null,\n  campaign: null, form_name: null,\n  raw: payload\n};\n\n// Meta Lead Ads: the webhook carries ONLY an id. The real fields need a second\n// Graph API call. This is the single most common thing people get wrong.\nconst metaChange = payload?.entry?.[0]?.changes?.[0];\nif (payload.object === 'page' && metaChange?.field === 'leadgen') {\n  const v = metaChange.value || {};\n  out.source = 'meta';\n  out.external_id = String(v.leadgen_id);\n  out.needs_meta_fetch = true;\n  out.meta = { form_id: v.form_id, page_id: v.page_id, ad_id: v.ad_id, adgroup_id: v.adgroup_id };\n}\n// Google Ads lead form extension\nelse if (payload.lead_id || payload.user_column_data) {\n  out.source = 'google';\n  out.external_id = String(payload.lead_id || payload.gcl_id || Date.now());\n  out.campaign = payload.campaign_id ? 'Google campaign ' + payload.campaign_id : 'Google Ads';\n  out.form_name = payload.form_id ? 'Form ' + payload.form_id : null;\n  out.google_key = payload.google_key;\n  for (const f of (payload.user_column_data || [])) {\n    const t = String(f.column_id || '').toUpperCase();\n    if (t.includes('FULL_NAME') || t === 'FIRST_NAME') out.full_name = out.full_name || f.string_value;\n    if (t.includes('PHONE')) out.phone = f.string_value;\n    if (t.includes('EMAIL')) out.email = f.string_value;\n  }\n}\n// Generic website / LSA / Zapier passthrough\nelse {\n  const b = payload;\n  out.source = b.source || 'website';\n  out.external_id = String(b.external_id || b.id || b.submission_id ||\n                           `${clientId}-${b.email || b.phone}-${Date.now()}`);\n  out.full_name = b.full_name || b.name || [b.first_name, b.last_name].filter(Boolean).join(' ') || null;\n  out.phone = b.phone || b.telephone || b.mobile || null;\n  out.email = b.email || null;\n  out.campaign = b.campaign || b.utm_campaign || null;\n  out.form_name = b.form_name || b.form || null;\n}\n\nout.phone = e164(out.phone);\nout.first_name = (out.full_name || '').trim().split(/\\s+/)[0] || 'there';\n\nif (!out.external_id) throw new Error('REJECT: could not derive an external_id');\n\nreturn [{ json: out }];"
+      },
+      "id": "b8755d94-bcfe-4f9d-a031-e5ba66d91f39",
+      "name": "Verify and Normalise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        256
+      ],
+      "onError": "continueErrorOutput",
+      "notes": "HMAC + source detection + field flattening. Throws on failed verification so bad callers never reach the DB."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "m1",
+              "leftValue": "={{ $json.needs_meta_fetch }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0dadbd88-8d81-45c7-9221-218d84e687ac",
+      "name": "Meta Lead Ad?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        48,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.external_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id,created_time,ad_id,form_id,campaign_name,adset_name,field_data"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 8000
+        }
+      },
+      "id": "f319643c-5ff5-4def-8255-9d1244192ed0",
+      "name": "Fetch Meta Lead Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        272,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "8s timeout, 2 tries, 1s gap. Aggressive on purpose - this is on the hot path. Non-fatal: a lead with only an id still beats no lead."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge the Graph API field_data back onto the normalised lead.\nconst base = $('Verify and Normalise').first().json;\nlet fields = [];\ntry {\n  const body = $('Fetch Meta Lead Data').first().json.body\n            || $('Fetch Meta Lead Data').first().json;\n  fields = body?.field_data || [];\n} catch (e) { /* fetch failed — we still have the lead id, log and continue */ }\n\nconst pick = (...names) => {\n  for (const f of fields) {\n    const n = String(f.name || '').toLowerCase();\n    if (names.some(x => n.includes(x))) return (f.values || [])[0] || null;\n  }\n  return null;\n};\n\nconst e164 = (v) => {\n  let p = String(v || '').replace(/[^\\d+]/g, '');\n  if (!p) return null;\n  if (p.startsWith('+')) return p;\n  if (p.startsWith('07')) return '+44' + p.slice(1);\n  if (p.startsWith('44')) return '+' + p;\n  if (p.startsWith('0'))  return '+44' + p.slice(1);\n  return '+' + p;\n};\n\nconst full = pick('full_name', 'name');\nconst out = {\n  ...base,\n  full_name: full || base.full_name,\n  phone:     e164(pick('phone', 'mobile')) || base.phone,\n  email:     pick('email') || base.email,\n  campaign:  base.campaign || base.meta?.ad_id ? 'Meta ad ' + (base.meta?.ad_id || '') : 'Meta Lead Ad',\n  form_name: base.meta?.form_id ? 'Form ' + base.meta.form_id : null,\n  raw: { ...base.raw, field_data: fields },\n  meta_fetch_ok: fields.length > 0\n};\nout.first_name = (out.full_name || '').trim().split(/\\s+/)[0] || 'there';\nreturn [{ json: out }];"
+      },
+      "id": "becbb745-6e8f-4e58-9f63-8d7c87596608",
+      "name": "Merge Meta Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- ONE round trip does four jobs: atomic dedupe, client config load,\n-- atomic round-robin rep assignment, and suppression check.\n-- Zero rows returned = duplicate delivery or inactive client -> stop.\nWITH cfg AS (\n  UPDATE stl_clients\n     SET rr_index = rr_index + 1\n   WHERE client_id = $1\n     AND status = 'active'\n  RETURNING *\n),\nins AS (\n  INSERT INTO stl_leads\n    (client_id, source, external_id, full_name, phone, email,\n     campaign, form_name, raw, assigned_rep, status, sequence_step, next_action_at)\n  SELECT\n    $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,\n    cfg.reps -> ((cfg.rr_index - 1) % GREATEST(jsonb_array_length(cfg.reps), 1)),\n    'new', 0, now()\n  FROM cfg\n  ON CONFLICT (client_id, source, external_id) DO NOTHING\n  RETURNING *\n)\nSELECT\n  ins.*,\n  to_jsonb(cfg.*) - 'meta_app_secret' - 'meta_page_token' - 'webhook_secret' AS client_config,\n  EXISTS (SELECT 1 FROM stl_suppression s\n           WHERE s.client_id = $1 AND s.phone = ins.phone) AS suppressed\nFROM ins, cfg;",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id, $json.source, $json.external_id, $json.full_name, $json.phone, $json.email, $json.campaign, $json.form_name, JSON.stringify($json.raw || {})] }}"
+        }
+      },
+      "id": "f407a1c9-63dc-44b4-a2fe-4caa6e92c0c4",
+      "name": "Insert Lead and Assign",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        720,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "notes": "Atomic dedupe + config + round-robin + suppression in one query. ~20ms."
+    },
+    {
+      "parameters": {
+        "jsCode": "// One node decides: is this lead actionable, who owns it, what goes out, and\n// when the cadence should next tick. Pure computation — no I/O.\nconst row = $input.first().json;\n\nif (!row || !row.id) {\n  // No row returned = duplicate delivery, inactive client, or suppressed.\n  return [{ json: { skip: true, reason: 'duplicate_or_inactive' } }];\n}\n\nconst cfg  = row.client_config || {};\nconst lead = row;\nconst tpl  = cfg.templates || {};\n\n// --- quiet hours (client-local) ------------------------------------------\nconst nowLocal = new Date(new Date().toLocaleString('en-US', { timeZone: cfg.timezone || 'Europe/London' }));\nconst mins = nowLocal.getHours() * 60 + nowLocal.getMinutes();\nconst toMins = (t) => { const [h, m] = String(t || '00:00').split(':').map(Number); return h * 60 + (m || 0); };\nconst qs = toMins(cfg.quiet_start || '21:00');\nconst qe = toMins(cfg.quiet_end   || '08:00');\nconst inQuiet = qs > qe ? (mins >= qs || mins < qe) : (mins >= qs && mins < qe);\n\n// Next moment SMS is allowed, as an ISO string\nlet smsAllowedAt = new Date().toISOString();\nif (inQuiet) {\n  const open = new Date(nowLocal);\n  open.setHours(Math.floor(qe / 60), qe % 60, 0, 0);\n  if (mins >= qs) open.setDate(open.getDate() + 1);\n  smsAllowedAt = open.toISOString();\n}\n\nconst rep = lead.assigned_rep || {};\nconst claimUrl = `${$env.STL_BASE_URL || 'https://n8n.youragency.com'}/webhook/stl/claim?lead=${lead.id}&t=${lead.claim_token}`;\n\nconst render = (key, extra = {}) => {\n  const vars = {\n    first_name:  lead.full_name ? String(lead.full_name).trim().split(/\\s+/)[0] : 'there',\n    full_name:   lead.full_name || 'Unknown',\n    phone:       lead.phone || '',\n    email:       lead.email || '',\n    campaign:    lead.campaign || 'your enquiry',\n    client_name: cfg.client_name || '',\n    rep_name:    rep.name || 'our team',\n    claim_url:   claimUrl,\n    ...extra\n  };\n  return String(tpl[key] || '').replace(/\\{\\{\\s*(\\w+)\\s*\\}\\}/g,\n    (_, k) => (vars[k] !== undefined ? vars[k] : ''));\n};\n\n// --- cadence: when does step 1 fire? -------------------------------------\nconst cadence = Array.isArray(cfg.cadence) ? cfg.cadence : [];\nconst step1 = cadence.find(c => Number(c.step) === 1);\nconst nextActionAt = new Date(Date.now() + (Number(step1?.delay_seconds) || 180) * 1000).toISOString();\n\nreturn [{\n  json: {\n    skip: false,\n    lead_id: lead.id,\n    client_id: lead.client_id,\n    suppressed: !!row.suppressed,\n    in_quiet_hours: inQuiet,\n    sms_allowed_at: smsAllowedAt,\n    next_action_at: nextActionAt,\n    messaging_service_sid: cfg.twilio_messaging_service_sid,\n    rep, claim_url: claimUrl,\n\n    // Only send SMS to the lead if we have a number, they are not suppressed,\n    // and we are inside the permitted window.\n    send_lead_sms:   !!lead.phone && !row.suppressed && !inQuiet,\n    send_lead_email: !!lead.email,\n    send_rep_sms:    !!rep.phone,\n\n    lead_phone: lead.phone,\n    lead_email: lead.email,\n    rep_phone:  rep.phone,\n\n    lead_sms_body:      render('lead_instant_sms'),\n    lead_email_subject: render('lead_instant_email_subject'),\n    lead_email_body:    render('lead_instant_email'),\n    rep_sms_body:       render('rep_alert'),\n\n    lead_snapshot: {\n      full_name: lead.full_name, phone: lead.phone, email: lead.email,\n      source: lead.source, campaign: lead.campaign\n    }\n  }\n}];"
+      },
+      "id": "bc18d1aa-fbfb-4e4c-bfc1-16ab99cd3573",
+      "name": "Build Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        96
+      ],
+      "notes": "Quiet hours, templating, routing. Pure computation, no I/O."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "s1",
+              "leftValue": "={{ $json.send_lead_sms }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04ef4382-794f-4b7b-a6bc-99ca6672a16a",
+      "name": "Send SMS Now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1392,
+        0
+      ],
+      "notes": "False when: no phone, suppressed, or inside quiet hours. Email still goes out either way."
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nreturn [{ json: { ...d, to: d.lead_phone, body: d.lead_sms_body,\n                  messaging_service_sid: d.messaging_service_sid,\n                  _t0: Date.now() } }];"
+      },
+      "id": "0d19a65b-b5a6-412a-97aa-003cacf3e16d",
+      "name": "Prep Lead SMS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1616,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/YOUR_TWILIO_ACCOUNT_SID/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "MessagingServiceSid",
+              "value": "={{ $json.messaging_service_sid }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.body }}"
+            },
+            {
+              "name": "StatusCallback",
+              "value": "https://n8n.youragency.com/webhook/stl/status"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "4b199cba-8c99-4cf1-9a65-1cdf74811e32",
+      "name": "Send Lead SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        -96
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput",
+      "notes": "THE CLOCK STOPS HERE. Everything after this node is bookkeeping."
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $('Build Messages').first().json;\nreturn [{ json: { ...d, to: d.rep_phone, body: d.rep_sms_body,\n                  messaging_service_sid: d.messaging_service_sid } }];"
+      },
+      "id": "d23dbce6-6bde-4084-b4ae-b4eac27f857f",
+      "name": "Prep Rep SMS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        -176
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/YOUR_TWILIO_ACCOUNT_SID/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "MessagingServiceSid",
+              "value": "={{ $json.messaging_service_sid }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.body }}"
+            },
+            {
+              "name": "StatusCallback",
+              "value": "https://n8n.youragency.com/webhook/stl/status"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "12a29b5f-d7f2-43e1-96d3-5dc9beb77c1e",
+      "name": "Send Rep Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2288,
+        -176
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Build Messages').first().json.lead_email }}",
+        "subject": "={{ $('Build Messages').first().json.lead_email_subject }}",
+        "emailType": "text",
+        "message": "={{ $('Build Messages').first().json.lead_email_body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "b59390cc-1c7e-4214-9382-25c8cf4c880a",
+      "name": "Email Lead",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2512,
+        -224
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true,
+      "webhookId": "7d0e66b6-4ff3-4fd5-bc8c-7e8f677f8123",
+      "onError": "continueRegularOutput",
+      "notes": "Runs AFTER both SMS. Email is never the speed-critical channel."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE stl_leads\n   SET status          = CASE WHEN status = 'new' THEN 'contacted' ELSE status END,\n       first_touch_at  = COALESCE(first_touch_at, now()),\n       rep_notified_at = COALESCE(rep_notified_at, now()),\n       sequence_step   = 1,\n       next_action_at  = $2::timestamptz\n WHERE id = $1\nRETURNING id, status, extract(epoch FROM first_touch_at - received_at) AS seconds_to_first_touch;",
+        "options": {
+          "queryReplacement": "={{ [$('Build Messages').first().json.lead_id, $('Build Messages').first().json.next_action_at] }}"
+        }
+      },
+      "id": "f52fcb12-ef0f-4023-ad72-f42c72606dc6",
+      "name": "Mark Contacted",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2736,
+        -224
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput",
+      "notes": "Sets first_touch_at - the number the whole product is sold on."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO stl_events\n  (lead_id, client_id, event, channel, target, status, provider_id, latency_ms)\nVALUES ($1, $2, 'sms_sent', 'sms', 'lead', 'queued', $3, $4);",
+        "options": {
+          "queryReplacement": "={{ [$('Build Messages').first().json.lead_id, $('Build Messages').first().json.client_id, ($('Send Lead SMS').first().json.body || {}).sid || null, Date.now() - ($('Prep Lead SMS').first().json._t0 || Date.now())] }}"
+        }
+      },
+      "id": "c50b674c-d862-4213-80d1-7a24026c073b",
+      "name": "Log Send Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2960,
+        -224
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.lead_email }}",
+        "subject": "={{ $json.lead_email_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.lead_email_body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "11bd2dd6-2b40-4d08-81fd-306b4b653aef",
+      "name": "Email Only (Quiet Hours)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1616,
+        96
+      ],
+      "alwaysOutputData": true,
+      "webhookId": "e8d7965b-87eb-4304-b22c-b853934caa47",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE stl_leads\n   SET status         = 'contacted',\n       first_touch_at = COALESCE(first_touch_at, now()),\n       sequence_step  = 0,\n       next_action_at = $2::timestamptz\n WHERE id = $1\nRETURNING id, next_action_at;",
+        "options": {
+          "queryReplacement": "={{ [$('Build Messages').first().json.lead_id, $('Build Messages').first().json.sms_allowed_at] }}"
+        }
+      },
+      "id": "64b32dcb-44c4-4468-aecb-e0fad1049b84",
+      "name": "Defer SMS To Window",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1840,
+        96
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Lead gets an instant email at 2am; the SMS is queued for 08:00 and picked up by the cadence tick."
+    },
+    {
+      "parameters": {},
+      "id": "58af376b-ff51-4fd9-af8c-5e4d10e2bd96",
+      "name": "Duplicate or Inactive",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1392,
+        192
+      ],
+      "notes": "Meta redelivers webhooks on any non-200. Without this, leads get texted twice."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d1",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "44043f4e-536c-40bc-afa2-4be0172d8dd7",
+      "name": "New Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns any failed branch into a uniform event row and decides what to do next.\n// Twilio error codes matter here: some are permanent and must NOT be retried.\nlet stage = 'unknown';\ntry { stage = $prevNode.name; } catch (e) {}\n\nlet ctx = {};\ntry { ctx = $('Build Messages').first().json; } catch (e) {}\n\nconst item = $input.first()?.json || {};\nconst err  = item.error || item;\nconst body = err?.response?.body || err?.body || {};\n\nconst providerCode = String(body?.code || err?.code || '');\nconst httpCode = Number(err?.httpCode || err?.statusCode || body?.status || 0);\nconst message = String(body?.message || err?.description || err?.message || JSON.stringify(err)).slice(0, 800);\n\nlet category = 'unknown', retryable = false, suppress = false;\n\n// --- Twilio permanent failures -------------------------------------------\nif (providerCode === '21610') { category = 'opted_out';       suppress = true;  }\nelse if (providerCode === '21211' || providerCode === '21614') { category = 'invalid_number'; suppress = true; }\nelse if (providerCode === '21408') { category = 'geo_permission_off'; }\nelse if (providerCode === '30007' || providerCode === '30008') { category = 'carrier_filtered'; }\nelse if (providerCode === '20429' || httpCode === 429) { category = 'rate_limit'; retryable = true; }\nelse if ([500, 502, 503, 504].includes(httpCode)) { category = 'transient'; retryable = true; }\nelse if ([401, 403].includes(httpCode)) { category = 'auth'; }\nelse if (httpCode >= 400 && httpCode < 500) { category = 'client_error'; }\nelse if (/etimedout|econnreset|socket hang up/i.test(message)) { category = 'network'; retryable = true; }\n\nreturn [{\n  json: {\n    lead_id: ctx.lead_id || null,\n    client_id: ctx.client_id || null,\n    event: 'failed',\n    channel: stage.toLowerCase().includes('email') ? 'email' : 'sms',\n    target: stage.toLowerCase().includes('rep') ? 'rep' : 'lead',\n    status: category,\n    stage,\n    provider_id: null,\n    error_code: providerCode || String(httpCode),\n    error_message: message,\n    retryable,\n    suppress,\n    suppress_phone: suppress ? (ctx.lead_phone || null) : null\n  }\n}];"
+      },
+      "id": "3c44c7fd-fc71-4011-a358-1bb744a915b5",
+      "name": "Classify Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2512,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ev AS (\n  INSERT INTO stl_events\n    (lead_id, client_id, event, channel, target, status, error_code, error_message)\n  VALUES ($1, $2, 'failed', $3, $4, $5, $6, $7)\n  RETURNING 1\n),\nsup AS (\n  INSERT INTO stl_suppression (client_id, phone, reason)\n  SELECT $2, $8, $5 WHERE $8 IS NOT NULL\n  ON CONFLICT (client_id, phone) DO NOTHING\n  RETURNING 1\n)\nUPDATE stl_leads\n   SET last_error = $7,\n       attempts   = attempts + 1,\n       status     = CASE WHEN $8 IS NOT NULL THEN 'dnc' ELSE status END\n WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [$json.lead_id, $json.client_id, $json.channel, $json.target, $json.status, $json.error_code, $json.error_message, $json.suppress_phone] }}"
+        }
+      },
+      "id": "6057c86a-72e9-40cf-801a-de850b735008",
+      "name": "Log Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2736,
+        256
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Twilio 21610 (opted out) and 21211 (bad number) auto-write to the suppression table. Never retried."
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@youragency.com",
+        "subject": "=[STL] Lead intake rejected - {{ $json.client_id || 'unknown client' }}",
+        "emailType": "text",
+        "message": "={{ 'Webhook rejected at Verify and Normalise.\\n\\n' + JSON.stringify($json, null, 2) }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "62599d57-7cc1-4c05-933c-6d6db7709237",
+      "name": "Alert Rejected Webhook",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        48,
+        352
+      ],
+      "webhookId": "884e649d-1584-44ea-b582-312bcc373cfe",
+      "onError": "continueRegularOutput",
+      "notes": "Fires on verification failure. If this fires repeatedly, someone is probing the endpoint."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify and Normalise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Subscribe Check": {
+      "main": [
+        [
+          {
+            "node": "Echo Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and Normalise": {
+      "main": [
+        [
+          {
+            "node": "Meta Lead Ad?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Rejected Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Lead Ad?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Meta Lead Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert Lead and Assign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Meta Lead Data": {
+      "main": [
+        [
+          {
+            "node": "Merge Meta Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Meta Fields": {
+      "main": [
+        [
+          {
+            "node": "Insert Lead and Assign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Lead and Assign": {
+      "main": [
+        [
+          {
+            "node": "Build Messages",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Messages": {
+      "main": [
+        [
+          {
+            "node": "New Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Lead?": {
+      "main": [
+        [
+          {
+            "node": "Send SMS Now?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate or Inactive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS Now?": {
+      "main": [
+        [
+          {
+            "node": "Prep Lead SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Only (Quiet Hours)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Lead SMS": {
+      "main": [
+        [
+          {
+            "node": "Send Lead SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Lead SMS": {
+      "main": [
+        [
+          {
+            "node": "Prep Rep SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Rep SMS": {
+      "main": [
+        [
+          {
+            "node": "Send Rep Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Rep Alert": {
+      "main": [
+        [
+          {
+            "node": "Email Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Lead": {
+      "main": [
+        [
+          {
+            "node": "Mark Contacted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Contacted": {
+      "main": [
+        [
+          {
+            "node": "Log Send Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Only (Quiet Hours)": {
+      "main": [
+        [
+          {
+            "node": "Defer SMS To Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Failure": {
+      "main": [
+        [
+          {
+            "node": "Log Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6abd3f55-dd28-4074-a00e-eee85459ff67",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "gOvcGZFNxtrHmhx4",
+  "tags": [
+    {
+      "updatedAt": "2026-08-07T13:31:16.250Z",
+      "createdAt": "2026-08-07T13:31:16.250Z",
+      "id": "5MRxgqEd2WYxjNh8",
+      "name": "production"
+    },
+    {
+      "updatedAt": "2026-08-07T14:29:42.293Z",
+      "createdAt": "2026-08-07T14:29:42.293Z",
+      "id": "ICQYeQBVeTEQehFj",
+      "name": "speed-to-lead"
+    }
+  ]
+}

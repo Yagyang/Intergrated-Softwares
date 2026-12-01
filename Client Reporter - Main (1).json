@@ -1,0 +1,1190 @@
+{
+  "name": "Client Reporter - Main",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "c8531c54-822b-4f0a-971d-f387b198dc19",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -736,
+        -64
+      ],
+      "notes": "06:00 UTC on the 1st of each month. Change to '0 6 * * 1' for weekly Monday runs."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Establishes the reporting window for this run.\n// Default: the last COMPLETE calendar month, plus the month before it for deltas.\n// Override by passing period_start / period_end when executing manually.\nconst now = new Date();\nconst override = $input.first()?.json || {};\n\nconst pad = (n) => String(n).padStart(2, '0');\nconst fmt = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;\n\n// Last full month\nconst curEnd   = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0));\nconst curStart = new Date(Date.UTC(curEnd.getUTCFullYear(), curEnd.getUTCMonth(), 1));\n// Month before that\nconst prevEnd   = new Date(Date.UTC(curStart.getUTCFullYear(), curStart.getUTCMonth(), 0));\nconst prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));\n\nconst runId = 'run_' + fmt(curStart).slice(0, 7) + '_' +\n              Math.random().toString(36).slice(2, 8);\n\nreturn [{\n  json: {\n    run_id:       runId,\n    period_start: override.period_start || fmt(curStart),\n    period_end:   override.period_end   || fmt(curEnd),\n    prev_start:   override.prev_start   || fmt(prevStart),\n    prev_end:     override.prev_end     || fmt(prevEnd),\n    period_label: curStart.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }),\n    started_at:   now.toISOString(),\n    // Tuning knobs - change here, not in 12 different nodes\n    cooldown_seconds:      Number(override.cooldown_seconds || 8),\n    meta_throttle_at_pct:  75,\n    dry_run:               override.dry_run === true\n  }\n}];"
+      },
+      "id": "df0caef8-9f61-4799-b190-1c0f43f0b9a2",
+      "name": "Build Run Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -512,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_REPORTING_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clients",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "5424f235-b89e-4519-9a87-58f8dc8f56d6",
+      "name": "Get Clients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -288,
+        -64
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Registry tab. If this fails the whole run is dead -> Fatal Alert."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides which clients are actually due in this run and validates their config\n// before we spend a single API call on them.\nconst cfg = $('Build Run Config').first().json;\nconst rows = $input.all().map(i => i.json);\nconst today = new Date();\nconst dom = today.getUTCDate();\nconst dow = today.getUTCDay(); // 0 = Sun\n\nconst required = ['client_id', 'client_name', 'recipient_emails'];\nconst due = [];\nconst skipped = [];\n\nfor (const r of rows) {\n  if (String(r.status || '').toLowerCase() !== 'active') {\n    skipped.push({ ...r, skip_reason: 'status_not_active' });\n    continue;\n  }\n\n  const missing = required.filter(k => !r[k] || String(r[k]).trim() === '');\n  if (missing.length) {\n    skipped.push({ ...r, skip_reason: 'missing_fields:' + missing.join('|') });\n    continue;\n  }\n\n  // Must have at least one data source configured, or the report is empty\n  const hasSource = r.meta_ad_account_id || r.google_ads_customer_id || r.ga4_property_id;\n  if (!hasSource) {\n    skipped.push({ ...r, skip_reason: 'no_data_source_configured' });\n    continue;\n  }\n\n  const freq = String(r.frequency || 'monthly').toLowerCase();\n  const isDue =\n    cfg.dry_run ||\n    (freq === 'monthly' && dom === Number(r.report_day || 1)) ||\n    (freq === 'weekly'  && dow === Number(r.report_day || 1)) ||\n    freq === 'always';\n\n  if (!isDue) { skipped.push({ ...r, skip_reason: 'not_due_today' }); continue; }\n\n  due.push({\n    ...r,\n    run_id:       cfg.run_id,\n    period_start: cfg.period_start,\n    period_end:   cfg.period_end,\n    prev_start:   cfg.prev_start,\n    prev_end:     cfg.prev_end,\n    period_label: cfg.period_label,\n    queue_index:  due.length\n  });\n}\n\n// Surface skips in the execution log without failing the run\nconsole.log(JSON.stringify({ run_id: cfg.run_id, due: due.length, skipped: skipped.length, skipped_detail: skipped.map(s => ({ id: s.client_id, why: s.skip_reason })) }));\n\nif (!due.length) return [{ json: { ...cfg, no_clients_due: true, client_id: '__none__', client_name: 'No clients due' } }];\nreturn due.map(d => ({ json: d }));"
+      },
+      "id": "5eea7bc2-d420-47c5-bf7d-34dc14347313",
+      "name": "Filter Due Clients",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "51d2efab-0bc3-4116-a850-53f58151b36a",
+      "name": "Loop Over Clients",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        160,
+        -144
+      ],
+      "notes": "batchSize 1 = full isolation. One client blowing up cannot take out the rest of the run."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "client_id",
+              "value": "={{ $json.client_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "client_name",
+              "value": "={{ $json.client_name }}",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "meta_ad_account_id",
+              "value": "={{ $json.meta_ad_account_id || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "google_ads_customer_id",
+              "value": "={{ String($json.google_ads_customer_id || '').replace(/-/g,'') }}",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "google_ads_login_customer_id",
+              "value": "={{ String($json.google_ads_login_customer_id || '').replace(/-/g,'') }}",
+              "type": "string"
+            },
+            {
+              "id": "a6",
+              "name": "ga4_property_id",
+              "value": "={{ String($json.ga4_property_id || '').replace('properties/','') }}",
+              "type": "string"
+            },
+            {
+              "id": "a7",
+              "name": "recipient_emails",
+              "value": "={{ $json.recipient_emails }}",
+              "type": "string"
+            },
+            {
+              "id": "a8",
+              "name": "cc_emails",
+              "value": "={{ $json.cc_emails || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a9",
+              "name": "brand_primary_hex",
+              "value": "={{ $json.brand_primary_hex || '#1a1a2e' }}",
+              "type": "string"
+            },
+            {
+              "id": "a10",
+              "name": "brand_accent_hex",
+              "value": "={{ $json.brand_accent_hex || '#4f46e5' }}",
+              "type": "string"
+            },
+            {
+              "id": "a11",
+              "name": "logo_url",
+              "value": "={{ $json.logo_url || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a12",
+              "name": "currency_symbol",
+              "value": "={{ $json.currency_symbol || '£' }}",
+              "type": "string"
+            },
+            {
+              "id": "a13",
+              "name": "client_goals",
+              "value": "={{ $json.client_goals || 'Not specified' }}",
+              "type": "string"
+            },
+            {
+              "id": "a14",
+              "name": "period_start",
+              "value": "={{ $('Build Run Config').first().json.period_start }}",
+              "type": "string"
+            },
+            {
+              "id": "a15",
+              "name": "period_end",
+              "value": "={{ $('Build Run Config').first().json.period_end }}",
+              "type": "string"
+            },
+            {
+              "id": "a16",
+              "name": "prev_start",
+              "value": "={{ $('Build Run Config').first().json.prev_start }}",
+              "type": "string"
+            },
+            {
+              "id": "a17",
+              "name": "prev_end",
+              "value": "={{ $('Build Run Config').first().json.prev_end }}",
+              "type": "string"
+            },
+            {
+              "id": "a18",
+              "name": "period_label",
+              "value": "={{ $('Build Run Config').first().json.period_label }}",
+              "type": "string"
+            },
+            {
+              "id": "a19",
+              "name": "attempt",
+              "value": "={{ Number($json.attempt || 1) }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d4b68a58-1c80-4321-8536-ad4c7a0ed13a",
+      "name": "Set Client Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        368,
+        -48
+      ],
+      "notes": "Single source of truth for this iteration. Every downstream node reads from here, never from the raw sheet row."
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.meta_ad_account_id.startsWith('act_') ? $json.meta_ad_account_id : 'act_' + $json.meta_ad_account_id }}/insights",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "level",
+              "value": "account"
+            },
+            {
+              "name": "fields",
+              "value": "spend,impressions,clicks,ctr,cpc,cpm,reach,frequency,actions,action_values"
+            },
+            {
+              "name": "time_ranges",
+              "value": "={{ JSON.stringify([{since: $json.period_start, until: $json.period_end},{since: $json.prev_start, until: $json.prev_end}]) }}"
+            },
+            {
+              "name": "time_increment",
+              "value": "all_days"
+            },
+            {
+              "name": "limit",
+              "value": "500"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "30973fe5-660a-4789-bfb1-74f759e8cd3d",
+      "name": "Fetch Meta Insights",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "notes": "Both periods in ONE call via time_ranges[]. fullResponse=true so the governor can read rate-limit headers."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads Meta's rate-limit telemetry headers and converts them into a wait time.\n// Meta returns usage as a 0-100 percentage of your allowance. If any dimension\n// hits 100 you get blocked for `estimated_time_to_regain_access` MINUTES.\n// We back off well before that.\nconst cfg  = $('Build Run Config').first().json;\nconst item = $input.first().json;\nconst headers = item.headers || {};\n\nconst readPct = (raw) => {\n  let max = 0, regain = 0;\n  if (!raw) return { max, regain };\n  try {\n    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;\n    const buckets = Array.isArray(parsed) ? parsed : Object.values(parsed).flat();\n    for (const b of buckets) {\n      if (!b || typeof b !== 'object') continue;\n      max = Math.max(max,\n        Number(b.call_count || 0),\n        Number(b.total_cputime || 0),\n        Number(b.total_time || 0),\n        Number(b.acc_id_util_pct || 0));\n      regain = Math.max(regain, Number(b.estimated_time_to_regain_access || 0));\n    }\n  } catch (e) { /* header absent or malformed - fall through to floor */ }\n  return { max, regain };\n};\n\nconst bucA = readPct(headers['x-business-use-case-usage']);\nconst bucB = readPct(headers['x-ad-account-usage']);\nconst bucC = readPct(headers['x-app-usage']);\n\nconst pct    = Math.max(bucA.max, bucB.max, bucC.max);\nconst regain = Math.max(bucA.regain, bucB.regain, bucC.regain);\n\nlet wait = 2;                                  // baseline politeness gap\nif (pct >= 95)      wait = Math.max(wait, regain * 60 || 900);\nelse if (pct >= 90) wait = Math.max(wait, 300);\nelse if (pct >= cfg.meta_throttle_at_pct) wait = Math.max(wait, 60);\nelse if (pct >= 50) wait = Math.max(wait, 15);\n\n// n8n Wait node caps sanely - never park a run for more than 20 min inline\nwait = Math.min(wait, 1200);\n\nreturn [{\n  json: {\n    ...($('Set Client Context').first().json),\n    meta_usage_pct: pct,\n    meta_regain_minutes: regain,\n    wait_seconds: wait,\n    meta_http_code: item.statusCode || 200\n  }\n}];"
+      },
+      "id": "957289f3-e0f8-4616-874d-ddf9861ac40d",
+      "name": "Meta Rate Governor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        -48
+      ],
+      "notes": "Reads X-Business-Use-Case-Usage / X-Ad-Account-Usage and converts % consumed into a dynamic backoff."
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.wait_seconds }}"
+      },
+      "id": "6ce13c6f-81c1-471b-99af-a3d08e45be0e",
+      "name": "Adaptive Throttle Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        -48
+      ],
+      "webhookId": "adaptive-throttle-wait"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://googleads.googleapis.com/v18/customers/{{ $json.google_ads_customer_id }}/googleAds:searchStream",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "YOUR_GOOGLE_ADS_DEVELOPER_TOKEN"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "={{ $json.google_ads_login_customer_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: `SELECT segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value FROM customer WHERE segments.date BETWEEN '${$json.prev_start}' AND '${$json.period_end}'` }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "56893377-9026-4fe9-a483-5d9e9d70fa0f",
+      "name": "Fetch Google Ads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1248,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000,
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "notes": "One GAQL query spanning BOTH periods; split client-side by segments.date. searchStream returns an array of chunks."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://analyticsdata.googleapis.com/v1beta/properties/{{ $('Set Client Context').first().json.ga4_property_id }}:batchRunReports",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleAnalyticsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ requests: [ { dateRanges: [ {startDate: $('Set Client Context').first().json.period_start, endDate: $('Set Client Context').first().json.period_end}, {startDate: $('Set Client Context').first().json.prev_start, endDate: $('Set Client Context').first().json.prev_end} ], dimensions: [{name:'dateRange'}], metrics: [{name:'sessions'},{name:'totalUsers'},{name:'conversions'},{name:'totalRevenue'},{name:'engagementRate'}] }, { dateRanges: [ {startDate: $('Set Client Context').first().json.period_start, endDate: $('Set Client Context').first().json.period_end}, {startDate: $('Set Client Context').first().json.prev_start, endDate: $('Set Client Context').first().json.prev_end} ], dimensions: [{name:'sessionDefaultChannelGroup'},{name:'dateRange'}], metrics: [{name:'sessions'},{name:'conversions'}], limit: '40' } ] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 90000
+        }
+      },
+      "id": "1337ab97-27ba-41d2-9cb9-bb0626363ed5",
+      "name": "Fetch GA4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1472,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 8000,
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "notes": "batchRunReports = up to 5 reports per HTTP call. Two reports x two dateRanges = one round trip, one quota hit."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Single place where every platform's shape is flattened into ONE schema.\n// Everything downstream (HTML, AI, logging) reads only from this contract.\nconst ctx = $('Set Client Context').first().json;\nconst cfg = $('Build Run Config').first().json;\n\nconst num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };\nconst safe = (fn, fallback) => { try { return fn(); } catch (e) { return fallback; } };\n\nconst delta = (cur, prev) => {\n  if (!prev) return cur ? 100 : 0;\n  return Number((((cur - prev) / prev) * 100).toFixed(1));\n};\n\nconst blank = () => ({\n  spend: 0, impressions: 0, clicks: 0, conversions: 0, conv_value: 0, reach: 0\n});\n\n// ---------- META -------------------------------------------------------\n// We requested two time_ranges in one call, so rows come back tagged by\n// date_start/date_stop. Bucket them rather than trusting array order.\nconst meta = { current: blank(), previous: blank(), available: false };\nsafe(() => {\n  const body = $('Fetch Meta Insights').first().json.body\n            || $('Fetch Meta Insights').first().json;\n  const rows = body?.data || [];\n  for (const r of rows) {\n    const isCurrent = r.date_start >= ctx.period_start;\n    const t = isCurrent ? meta.current : meta.previous;\n    t.spend       += num(r.spend);\n    t.impressions += num(r.impressions);\n    t.clicks      += num(r.clicks);\n    t.reach       += num(r.reach);\n    for (const a of (r.actions || [])) {\n      if (['purchase', 'lead', 'complete_registration', 'offsite_conversion.fb_pixel_purchase'].includes(a.action_type)) {\n        t.conversions += num(a.value);\n      }\n    }\n    for (const a of (r.action_values || [])) {\n      if (['purchase', 'offsite_conversion.fb_pixel_purchase'].includes(a.action_type)) {\n        t.conv_value += num(a.value);\n      }\n    }\n    meta.available = true;\n  }\n}, null);\n\n// ---------- GOOGLE ADS -------------------------------------------------\n// searchStream returns an ARRAY of chunks, each with a .results array.\n// Micros: divide cost by 1,000,000.\nconst gads = { current: blank(), previous: blank(), available: false };\nsafe(() => {\n  const raw = $('Fetch Google Ads').first().json.body\n           || $('Fetch Google Ads').first().json;\n  const chunks = Array.isArray(raw) ? raw : (raw?.results ? [raw] : []);\n  for (const chunk of chunks) {\n    for (const row of (chunk.results || [])) {\n      const d = row.segments?.date;\n      if (!d) continue;\n      const t = d >= ctx.period_start ? gads.current : gads.previous;\n      t.spend       += num(row.metrics?.costMicros) / 1e6;\n      t.impressions += num(row.metrics?.impressions);\n      t.clicks      += num(row.metrics?.clicks);\n      t.conversions += num(row.metrics?.conversions);\n      t.conv_value  += num(row.metrics?.conversionsValue);\n      gads.available = true;\n    }\n  }\n}, null);\n\n// ---------- GA4 --------------------------------------------------------\n// batchRunReports: reports[0] = totals w/ 2 dateRanges, reports[1] = channel split.\nconst ga4 = {\n  current:  { sessions: 0, users: 0, conversions: 0, revenue: 0, engagement_rate: 0 },\n  previous: { sessions: 0, users: 0, conversions: 0, revenue: 0, engagement_rate: 0 },\n  channels: [], available: false\n};\nsafe(() => {\n  const raw = $('Fetch GA4').first().json.body || $('Fetch GA4').first().json;\n  const reports = raw?.reports || [];\n\n  for (const row of (reports[0]?.rows || [])) {\n    const isCurrent = row.dimensionValues?.[0]?.value === 'date_range_0';\n    const t = isCurrent ? ga4.current : ga4.previous;\n    t.sessions        = num(row.metricValues?.[0]?.value);\n    t.users           = num(row.metricValues?.[1]?.value);\n    t.conversions     = num(row.metricValues?.[2]?.value);\n    t.revenue         = num(row.metricValues?.[3]?.value);\n    t.engagement_rate = Number((num(row.metricValues?.[4]?.value) * 100).toFixed(1));\n    ga4.available = true;\n  }\n\n  const chan = {};\n  for (const row of (reports[1]?.rows || [])) {\n    const name = row.dimensionValues?.[0]?.value || 'Unassigned';\n    const isCurrent = row.dimensionValues?.[1]?.value === 'date_range_0';\n    chan[name] = chan[name] || { channel: name, sessions: 0, prev_sessions: 0, conversions: 0 };\n    if (isCurrent) {\n      chan[name].sessions    = num(row.metricValues?.[0]?.value);\n      chan[name].conversions = num(row.metricValues?.[1]?.value);\n    } else {\n      chan[name].prev_sessions = num(row.metricValues?.[0]?.value);\n    }\n  }\n  ga4.channels = Object.values(chan)\n    .sort((a, b) => b.sessions - a.sessions)\n    .slice(0, 8)\n    .map(c => ({ ...c, delta_pct: delta(c.sessions, c.prev_sessions) }));\n}, null);\n\n// ---------- ROLLUP -----------------------------------------------------\nconst roll = (k) => ({\n  current:  meta.current[k]  + gads.current[k],\n  previous: meta.previous[k] + gads.previous[k]\n});\n\nconst spend  = roll('spend');\nconst imps   = roll('impressions');\nconst clicks = roll('clicks');\nconst convs  = roll('conversions');\nconst value  = roll('conv_value');\n\nconst derive = (s, c, cv, v, i) => ({\n  ctr:  i ? Number(((c / i) * 100).toFixed(2)) : 0,\n  cpc:  c ? Number((s / c).toFixed(2))          : 0,\n  cpa:  cv ? Number((s / cv).toFixed(2))        : 0,\n  roas: s ? Number((v / s).toFixed(2))          : 0\n});\n\nconst dCur  = derive(spend.current, clicks.current, convs.current, value.current, imps.current);\nconst dPrev = derive(spend.previous, clicks.previous, convs.previous, value.previous, imps.previous);\n\nconst kpis = [\n  { key: 'spend',       label: 'Ad Spend',    fmt: 'currency', cur: spend.current,  prev: spend.previous,  invert: true  },\n  { key: 'impressions', label: 'Impressions', fmt: 'int',      cur: imps.current,   prev: imps.previous,   invert: false },\n  { key: 'clicks',      label: 'Clicks',      fmt: 'int',      cur: clicks.current, prev: clicks.previous, invert: false },\n  { key: 'ctr',         label: 'CTR',         fmt: 'pct',      cur: dCur.ctr,       prev: dPrev.ctr,       invert: false },\n  { key: 'cpc',         label: 'Avg. CPC',    fmt: 'currency', cur: dCur.cpc,       prev: dPrev.cpc,       invert: true  },\n  { key: 'conversions', label: 'Conversions', fmt: 'int',      cur: convs.current,  prev: convs.previous,  invert: false },\n  { key: 'cpa',         label: 'Cost / Conv.',fmt: 'currency', cur: dCur.cpa,       prev: dPrev.cpa,       invert: true  },\n  { key: 'roas',        label: 'ROAS',        fmt: 'ratio',    cur: dCur.roas,      prev: dPrev.roas,      invert: false }\n].map(k => ({ ...k, delta_pct: delta(k.cur, k.prev) }));\n\nconst sourcesOk  = [meta.available && 'meta', gads.available && 'google_ads', ga4.available && 'ga4'].filter(Boolean);\nconst sourcesExp = [ctx.meta_ad_account_id && 'meta', ctx.google_ads_customer_id && 'google_ads', ctx.ga4_property_id && 'ga4'].filter(Boolean);\nconst missing    = sourcesExp.filter(s => !sourcesOk.includes(s));\n\nreturn [{\n  json: {\n    ...ctx,\n    run_id: cfg.run_id,\n    kpis,\n    meta, gads, ga4,\n    channels: ga4.channels,\n    data_quality: {\n      sources_expected: sourcesExp,\n      sources_returned: sourcesOk,\n      sources_missing:  missing,\n      partial: missing.length > 0,\n      zero_spend: spend.current === 0\n    }\n  }\n}];"
+      },
+      "id": "1f625a4c-a7bc-4940-a3b4-999d8bed0505",
+      "name": "Normalise Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        -48
+      ],
+      "notes": "The contract boundary. Every platform quirk (micros, action arrays, dateRange tags) dies here."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 900, system: 'You are a senior paid-media analyst writing the summary section of a client report. Write 3 short paragraphs: (1) what happened this period, (2) the single biggest driver of the change, (3) two specific recommended actions for next period. Use plain UK English. Reference actual numbers. No headings, no bullet points, no preamble, no sign-off. Never invent data that is not in the JSON.', messages: [{ role: 'user', content: 'Client: ' + $json.client_name + '\\nStated goals: ' + $json.client_goals + '\\nPeriod: ' + $json.period_label + '\\nData quality: ' + JSON.stringify($json.data_quality) + '\\nKPIs: ' + JSON.stringify($json.kpis) + '\\nChannels: ' + JSON.stringify($json.channels) }] }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "1e3b6025-8981-4ecb-935f-b3d3e76fa68e",
+      "name": "Generate AI Commentary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 8000,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "NON-FATAL by design (continueRegularOutput). A missing narrative degrades the report; it must never block delivery."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Branded HTML. Kept inline so the workflow is portable - swap for a Handlebars\n// template fetched from Drive/S3 once you have more than ~3 layouts.\nconst d   = $input.first().json;\nconst ai  = (() => {\n  try {\n    const body = $('Generate AI Commentary').first().json.body || $('Generate AI Commentary').first().json;\n    const txt = (body?.content || []).filter(b => b.type === 'text').map(b => b.text).join('\\n');\n    return txt.trim() || null;\n  } catch (e) { return null; }\n})();\n\nconst primary = d.brand_primary_hex || '#1a1a2e';\nconst accent  = d.brand_accent_hex  || '#4f46e5';\nconst cur     = d.currency_symbol || '£';\n\nconst fmtVal = (v, f) => {\n  if (f === 'currency') return cur + Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\n  if (f === 'pct')      return Number(v).toFixed(2) + '%';\n  if (f === 'ratio')    return Number(v).toFixed(2) + 'x';\n  return Math.round(Number(v)).toLocaleString('en-GB');\n};\n\nconst chip = (k) => {\n  const up = k.delta_pct >= 0;\n  const good = k.invert ? !up : up;\n  const colour = k.delta_pct === 0 ? '#6b7280' : (good ? '#047857' : '#b91c1c');\n  const bg     = k.delta_pct === 0 ? '#f3f4f6' : (good ? '#ecfdf5' : '#fef2f2');\n  return `<span style=\"color:${colour};background:${bg};padding:2px 7px;border-radius:99px;font-size:11px;font-weight:600;\">${up ? '&#9650;' : '&#9660;'} ${Math.abs(k.delta_pct)}%</span>`;\n};\n\nconst kpiCards = d.kpis.map(k => `\n  <td style=\"padding:6px;\" width=\"25%\">\n    <div style=\"border:1px solid #e5e7eb;border-radius:10px;padding:14px;background:#fff;\">\n      <div style=\"font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:#6b7280;font-weight:600;\">${k.label}</div>\n      <div style=\"font-size:23px;font-weight:700;color:${primary};margin:6px 0 4px;\">${fmtVal(k.cur, k.fmt)}</div>\n      ${chip(k)}\n      <div style=\"font-size:10px;color:#9ca3af;margin-top:5px;\">prev ${fmtVal(k.prev, k.fmt)}</div>\n    </div>\n  </td>`);\n\nconst kpiRows = [];\nfor (let i = 0; i < kpiCards.length; i += 4) {\n  kpiRows.push('<tr>' + kpiCards.slice(i, i + 4).join('') + '</tr>');\n}\n\nconst channelRows = (d.channels || []).map(c => `\n  <tr>\n    <td style=\"padding:9px 12px;border-bottom:1px solid #f1f2f4;font-size:13px;\">${c.channel}</td>\n    <td style=\"padding:9px 12px;border-bottom:1px solid #f1f2f4;font-size:13px;text-align:right;\">${Math.round(c.sessions).toLocaleString('en-GB')}</td>\n    <td style=\"padding:9px 12px;border-bottom:1px solid #f1f2f4;font-size:13px;text-align:right;\">${Math.round(c.conversions).toLocaleString('en-GB')}</td>\n    <td style=\"padding:9px 12px;border-bottom:1px solid #f1f2f4;text-align:right;\">${chip({ delta_pct: c.delta_pct, invert: false })}</td>\n  </tr>`).join('') || '<tr><td colspan=\"4\" style=\"padding:14px;color:#9ca3af;font-size:13px;\">No analytics data for this period.</td></tr>';\n\nconst warning = d.data_quality.partial\n  ? `<div style=\"background:#fffbeb;border-left:3px solid #f59e0b;padding:10px 14px;font-size:12px;color:#92400e;margin-bottom:18px;border-radius:4px;\">\n       Partial data: <strong>${d.data_quality.sources_missing.join(', ')}</strong> did not return results for this period. Figures below exclude these sources.\n     </div>` : '';\n\nconst html = `<!DOCTYPE html><html><head><meta charset=\"utf-8\">\n<style>\n  @page { size: A4; margin: 14mm 12mm; }\n  body { font-family: -apple-system, \"Segoe UI\", Helvetica, Arial, sans-serif; color:#111827; margin:0; }\n  table { border-collapse: collapse; width:100%; }\n</style></head><body>\n\n<table><tr>\n  <td style=\"padding-bottom:18px;border-bottom:3px solid ${accent};\">\n    ${d.logo_url ? `<img src=\"${d.logo_url}\" style=\"height:36px;\">` : `<div style=\"font-size:19px;font-weight:700;color:${primary};\">${d.client_name}</div>`}\n  </td>\n  <td style=\"padding-bottom:18px;border-bottom:3px solid ${accent};text-align:right;\">\n    <div style=\"font-size:17px;font-weight:700;color:${primary};\">Performance Report</div>\n    <div style=\"font-size:12px;color:#6b7280;\">${d.period_label} &nbsp;&middot;&nbsp; ${d.period_start} to ${d.period_end}</div>\n  </td>\n</tr></table>\n\n<div style=\"height:22px;\"></div>\n${warning}\n\n${ai ? `<div style=\"background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:16px 18px;margin-bottom:22px;\">\n  <div style=\"font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:${accent};font-weight:700;margin-bottom:8px;\">Summary &amp; Recommendations</div>\n  <div style=\"font-size:13px;line-height:1.65;color:#374151;white-space:pre-wrap;\">${ai.replace(/</g, '&lt;')}</div>\n</div>` : ''}\n\n<div style=\"font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#6b7280;font-weight:700;margin-bottom:6px;\">Paid Media Performance</div>\n<table>${kpiRows.join('')}</table>\n\n<div style=\"height:26px;\"></div>\n<div style=\"font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#6b7280;font-weight:700;margin-bottom:8px;\">Traffic by Channel</div>\n<table style=\"border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;\">\n  <tr style=\"background:#f9fafb;\">\n    <th style=\"padding:9px 12px;text-align:left;font-size:10px;text-transform:uppercase;color:#6b7280;letter-spacing:.06em;\">Channel</th>\n    <th style=\"padding:9px 12px;text-align:right;font-size:10px;text-transform:uppercase;color:#6b7280;letter-spacing:.06em;\">Sessions</th>\n    <th style=\"padding:9px 12px;text-align:right;font-size:10px;text-transform:uppercase;color:#6b7280;letter-spacing:.06em;\">Conv.</th>\n    <th style=\"padding:9px 12px;text-align:right;font-size:10px;text-transform:uppercase;color:#6b7280;letter-spacing:.06em;\">vs Prev</th>\n  </tr>\n  ${channelRows}\n</table>\n\n<div style=\"height:32px;\"></div>\n<div style=\"border-top:1px solid #e5e7eb;padding-top:10px;font-size:10px;color:#9ca3af;\">\n  Generated ${new Date().toISOString().slice(0, 10)} &middot; Run ${d.run_id} &middot; Sources: ${d.data_quality.sources_returned.join(', ') || 'none'}\n</div>\n</body></html>`;\n\nconst fileName = `${String(d.client_name).replace(/[^a-z0-9]+/gi, '-')}-${d.period_start.slice(0, 7)}-report.pdf`;\n\nreturn [{ json: { ...d, report_html: html, file_name: fileName } }];"
+      },
+      "id": "6512bfb9-dc5b-41c0-961f-2164925f7c91",
+      "name": "Render Report HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.pdfshift.io/v3/convert/pdf",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: $json.report_html, landscape: false, format: 'A4', use_print: true }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "102cbfc2-16d1-43f1-8664-df57c9e806c1",
+      "name": "Generate PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2352,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000,
+      "onError": "continueErrorOutput",
+      "notes": "Swap for self-hosted Gotenberg (http://gotenberg:3000/forms/chromium/convert/html) to kill the per-report cost."
+    },
+    {
+      "parameters": {
+        "name": "={{ $('Render Report HTML').first().json.file_name }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "YOUR_DRIVE_FOLDER_ID",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "8e25c669-c51b-4b18-a166-e81dda2a49ed",
+      "name": "Upload to Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2576,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Google Drive's upload node returns metadata, not binary. Re-attach the PDF\n// from the generator node so Gmail can send it as an attachment.\nconst meta = $input.first().json;\nconst pdf  = $('Generate PDF').first().binary;\nconst ctx  = $('Render Report HTML').first().json;\n\nreturn [{\n  json: {\n    ...ctx,\n    drive_file_id: meta.id || meta.fileId || null,\n    report_url: meta.webViewLink\n             || (meta.id ? `https://drive.google.com/file/d/${meta.id}/view` : null)\n  },\n  binary: pdf\n}];"
+      },
+      "id": "7b76d480-bbe3-4e57-974a-c60a74dd5d05",
+      "name": "Attach PDF To Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2800,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.recipient_emails }}",
+        "subject": "={{ $json.client_name }} - Performance Report, {{ $json.period_label }}",
+        "message": "=<div style=\"font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.6;color:#111827;\"><p>Hi,</p><p>Your {{ $json.period_label }} performance report is attached.</p><p style=\"background:#f8fafc;border-left:3px solid {{ $json.brand_accent_hex }};padding:10px 14px;\"><strong>Headline:</strong> {{ $json.currency_symbol }}{{ Math.round($json.kpis[0].cur).toLocaleString('en-GB') }} spend, {{ Math.round($json.kpis[5].cur).toLocaleString('en-GB') }} conversions ({{ $json.kpis[5].delta_pct >= 0 ? '+' : '' }}{{ $json.kpis[5].delta_pct }}% vs last period), {{ $json.kpis[7].cur }}x ROAS.</p>{{ $json.report_url ? '<p><a href=\"' + $json.report_url + '\">View online</a></p>' : '' }}<p>Any questions, just reply to this email.</p></div>",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {}
+            ]
+          },
+          "ccList": "={{ $json.cc_emails }}"
+        }
+      },
+      "id": "8a019e06-da37-4881-a7fa-d98c26c57542",
+      "name": "Send Report Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3008,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000,
+      "webhookId": "431fa81f-a7b0-4b74-a86d-6ffbffbc2133",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_REPORTING_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "run_log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $('Build Run Config').first().json.run_id }}",
+            "client_id": "={{ $('Set Client Context').first().json.client_id }}",
+            "client_name": "={{ $('Set Client Context').first().json.client_name }}",
+            "stage": "delivered",
+            "status": "success",
+            "category": "",
+            "http_code": "200",
+            "attempt": "={{ $('Set Client Context').first().json.attempt }}",
+            "error_message": "={{ $('Normalise Metrics').first().json.data_quality.partial ? 'PARTIAL: missing ' + $('Normalise Metrics').first().json.data_quality.sources_missing.join('|') : '' }}",
+            "report_url": "={{ $json.report_url || '' }}",
+            "period_start": "={{ $('Build Run Config').first().json.period_start }}",
+            "period_end": "={{ $('Build Run Config').first().json.period_end }}",
+            "logged_at": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "0926b1bd-145e-44ef-b03a-b10246f24086",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3232,
+        -48
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "notes": "Logging must never break delivery -> continueRegularOutput."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Converts ANY failed branch into one uniform log row. Classifies the failure so\n// the retry workflow knows whether it is worth trying again.\nconst cfg = $('Build Run Config').first().json;\nlet ctx = {};\ntry { ctx = $('Set Client Context').first().json; } catch (e) { ctx = {}; }\n\nlet stage = 'unknown';\ntry { stage = $prevNode.name; } catch (e) {}\n\nconst item = $input.first()?.json || {};\nconst err  = item.error || item;\n\nconst message = String(\n  err?.description || err?.message || err?.error?.message || err?.reason || JSON.stringify(err)\n).slice(0, 900);\n\nconst httpCode = Number(\n  err?.httpCode || err?.statusCode || err?.status || item?.statusCode || 0\n);\n\n// --- classification -----------------------------------------------------\nconst lower = message.toLowerCase();\nlet category = 'unknown';\nlet retryable = false;\nlet retry_after_minutes = 15;\n\nif ([408, 429, 500, 502, 503, 504].includes(httpCode)) {\n  category = httpCode === 429 ? 'rate_limit' : 'transient';\n  retryable = true;\n  retry_after_minutes = httpCode === 429 ? 60 : 10;\n} else if (lower.includes('resource_exhausted') || lower.includes('rate limit') || lower.includes('user request limit') || lower.includes('too many calls')) {\n  category = 'rate_limit'; retryable = true; retry_after_minutes = 60;\n} else if ([401, 403].includes(httpCode) || lower.includes('invalid_grant') || lower.includes('token') || lower.includes('unauthenticated')) {\n  category = 'auth';        retryable = false;   // needs a human to re-auth\n} else if (httpCode === 404 || lower.includes('does not exist') || lower.includes('not found')) {\n  category = 'bad_config';  retryable = false;   // wrong account/property id\n} else if (httpCode >= 400 && httpCode < 500) {\n  category = 'client_error'; retryable = false;\n} else if (lower.includes('etimedout') || lower.includes('econnreset') || lower.includes('socket hang up')) {\n  category = 'network';     retryable = true; retry_after_minutes = 5;\n}\n\nconst attempt = Number(ctx.attempt || 1);\n\nreturn [{\n  json: {\n    run_id:      cfg.run_id,\n    client_id:   ctx.client_id   || 'unknown',\n    client_name: ctx.client_name || 'unknown',\n    stage,\n    status:      'failed',\n    category,\n    retryable:   retryable && attempt < 3,\n    retry_after_minutes,\n    attempt,\n    http_code:   httpCode,\n    error_message: message,\n    period_start: cfg.period_start,\n    period_end:   cfg.period_end,\n    logged_at:   new Date().toISOString()\n  }\n}];"
+      },
+      "id": "d33834c3-fe9d-4957-9e49-bb523984b1c3",
+      "name": "Log Stage Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        256
+      ],
+      "notes": "Every error output in the loop funnels here. Classifies auth vs rate_limit vs bad_config vs transient."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_REPORTING_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "run_log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "5130002a-bee4-4377-ade4-66843c77c6ef",
+      "name": "Append Error Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2352,
+        256
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.retryable }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9bc2e585-e222-4bb1-af8e-e33a0dedab90",
+      "name": "Is Retryable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2576,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_REPORTING_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "retry_queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "ac8cb890-e45f-4956-b4ad-1931f2b9fc4e",
+      "name": "Queue For Retry",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2800,
+        208
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Dead-letter queue. A separate hourly workflow drains this and re-runs the client with attempt+1."
+    },
+    {
+      "parameters": {},
+      "id": "cadd87c3-1908-44c8-beb0-d97b41270957",
+      "name": "Needs Human",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2800,
+        336
+      ],
+      "notes": "auth / bad_config errors. Surfaced in the ops digest instead of being retried into the same wall."
+    },
+    {
+      "parameters": {
+        "amount": "={{ $('Build Run Config').first().json.cooldown_seconds }}"
+      },
+      "id": "128485b1-603e-4af3-a386-2b1265a46bea",
+      "name": "Inter-Client Cooldown",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3232,
+        256
+      ],
+      "webhookId": "inter-client-cooldown",
+      "notes": "Flat gap between clients so 40 clients do not fire 280 API calls in 90 seconds."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs once after the batch loop drains. Builds the internal ops digest.\nconst cfg = $('Build Run Config').first().json;\n\nlet successes = [];\nlet failures  = [];\ntry { successes = $('Log Success').all().map(i => i.json); } catch (e) {}\ntry { failures  = $('Log Stage Error').all().map(i => i.json); } catch (e) {}\n\nconst total = successes.length + failures.length;\nconst failRate = total ? Math.round((failures.length / total) * 100) : 0;\n\nconst byCategory = failures.reduce((acc, f) => {\n  acc[f.category] = (acc[f.category] || 0) + 1; return acc;\n}, {});\n\nconst rows = failures.map(f =>\n  `<tr><td style=\"padding:6px 10px;border-bottom:1px solid #eee;\">${f.client_name}</td>\n       <td style=\"padding:6px 10px;border-bottom:1px solid #eee;\">${f.stage}</td>\n       <td style=\"padding:6px 10px;border-bottom:1px solid #eee;\">${f.category}${f.retryable ? ' (queued)' : ''}</td>\n       <td style=\"padding:6px 10px;border-bottom:1px solid #eee;font-family:monospace;font-size:11px;\">${String(f.error_message).slice(0,140)}</td></tr>`\n).join('') || '<tr><td colspan=\"4\" style=\"padding:10px;color:#059669;\">No failures.</td></tr>';\n\nconst durationMin = Math.round((Date.now() - new Date(cfg.started_at).getTime()) / 60000);\n\nreturn [{\n  json: {\n    run_id: cfg.run_id,\n    period_label: cfg.period_label,\n    total, succeeded: successes.length, failed: failures.length, fail_rate_pct: failRate,\n    duration_minutes: durationMin,\n    by_category: byCategory,\n    alert_level: failRate === 0 ? 'ok' : (failRate < 20 ? 'warn' : 'critical'),\n    digest_html: `\n      <div style=\"font-family:-apple-system,Segoe UI,Arial,sans-serif;\">\n        <h2 style=\"margin:0 0 4px;\">Client Reporting Run ${failRate === 0 ? '&#9989;' : '&#9888;&#65039;'}</h2>\n        <div style=\"color:#6b7280;font-size:13px;margin-bottom:14px;\">${cfg.period_label} &middot; ${cfg.run_id} &middot; ${durationMin} min</div>\n        <p style=\"font-size:14px;\"><strong>${successes.length}/${total}</strong> reports delivered. <strong>${failures.length}</strong> failed (${failRate}%).</p>\n        <table style=\"border-collapse:collapse;width:100%;font-size:13px;border:1px solid #eee;\">\n          <tr style=\"background:#f9fafb;\"><th style=\"padding:6px 10px;text-align:left;\">Client</th><th style=\"padding:6px 10px;text-align:left;\">Stage</th><th style=\"padding:6px 10px;text-align:left;\">Category</th><th style=\"padding:6px 10px;text-align:left;\">Error</th></tr>\n          ${rows}\n        </table>\n      </div>`\n  }\n}];"
+      },
+      "id": "00e024f0-ff18-45d8-83c0-e158c19a4fb0",
+      "name": "Aggregate Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        368,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@youragency.com",
+        "subject": "=[{{ $json.alert_level.toUpperCase() }}] Client reporting run - {{ $json.succeeded }}/{{ $json.total }} delivered ({{ $json.period_label }})",
+        "message": "={{ $json.digest_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a5081e7a-d7a5-472e-9573-99f8881a4d3f",
+      "name": "Send Ops Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        592,
+        -304
+      ],
+      "webhookId": "41df3951-a974-4126-b0d4-c7b13827b34b",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@youragency.com",
+        "subject": "=[CRITICAL] Client reporting run aborted - registry unreachable",
+        "message": "=<p>The client registry could not be read. No reports were generated this run.</p><pre>{{ JSON.stringify($json, null, 2) }}</pre>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a1c2da36-a942-4e6a-8d87-8aee2f8a91cf",
+      "name": "Fatal Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -80,
+        80
+      ],
+      "webhookId": "63684170-fdbd-46f3-b7f1-3738430ffbee"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Run Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Run Config": {
+      "main": [
+        [
+          {
+            "node": "Get Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Clients": {
+      "main": [
+        [
+          {
+            "node": "Filter Due Clients",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fatal Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Due Clients": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Clients": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set Client Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Client Context": {
+      "main": [
+        [
+          {
+            "node": "Fetch Meta Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Meta Insights": {
+      "main": [
+        [
+          {
+            "node": "Meta Rate Governor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Rate Governor": {
+      "main": [
+        [
+          {
+            "node": "Adaptive Throttle Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Adaptive Throttle Wait": {
+      "main": [
+        [
+          {
+            "node": "Fetch Google Ads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Google Ads": {
+      "main": [
+        [
+          {
+            "node": "Fetch GA4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch GA4": {
+      "main": [
+        [
+          {
+            "node": "Normalise Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Metrics": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Commentary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Commentary": {
+      "main": [
+        [
+          {
+            "node": "Render Report HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Report HTML": {
+      "main": [
+        [
+          {
+            "node": "Generate PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate PDF": {
+      "main": [
+        [
+          {
+            "node": "Upload to Drive",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Drive": {
+      "main": [
+        [
+          {
+            "node": "Attach PDF To Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach PDF To Email": {
+      "main": [
+        [
+          {
+            "node": "Send Report Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Report Email": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Stage Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Success": {
+      "main": [
+        [
+          {
+            "node": "Inter-Client Cooldown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Stage Error": {
+      "main": [
+        [
+          {
+            "node": "Append Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Error Log": {
+      "main": [
+        [
+          {
+            "node": "Is Retryable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Retryable?": {
+      "main": [
+        [
+          {
+            "node": "Queue For Retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue For Retry": {
+      "main": [
+        [
+          {
+            "node": "Inter-Client Cooldown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Human": {
+      "main": [
+        [
+          {
+            "node": "Inter-Client Cooldown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inter-Client Cooldown": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Run Summary": {
+      "main": [
+        [
+          {
+            "node": "Send Ops Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "283d6652-04c5-4fc6-b582-a5213c45404e",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "szy2VXtuelcnwTXR",
+  "tags": [
+    {
+      "updatedAt": "2026-08-07T13:31:16.250Z",
+      "createdAt": "2026-08-07T13:31:16.250Z",
+      "id": "5MRxgqEd2WYxjNh8",
+      "name": "production"
+    },
+    {
+      "updatedAt": "2026-08-07T13:31:16.225Z",
+      "createdAt": "2026-08-07T13:31:16.225Z",
+      "id": "oyILiTinX3nSDY0T",
+      "name": "reporting"
+    }
+  ]
+}

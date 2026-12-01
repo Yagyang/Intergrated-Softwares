@@ -1,0 +1,460 @@
+{
+  "name": "Lead Intake - Validate, Qualify, CRM, Follow-up",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5ef156ec-654f-41bd-9618-8dcb944e33df",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        2480,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Four leads that exercise every path.\nreturn [\n  { json: { body: { name: \"Alicia Vance\", email: \"alicia@meridianplumbing.com\", phone: \"(415) 555-0142\",\n      company: \"Meridian Plumbing\", company_size: \"45\", budget: \"$8,000\", timeline: \"ASAP\",\n      message: \"Need a quote for automating our job dispatch\", source: \"Google Ads\" } } },\n\n  { json: { body: { name: \"dana whitfield\", email: \"Dana.Whitfield@NorthgateRoofing.com\", phone: \"+1 415 555 0188\",\n      company: \"Northgate Roofing\", company_size: \"30\", budget: \"2000\", timeline: \"next month\",\n      message: \"Can we set up a demo\", source: \"referral\" } } },\n\n  { json: { body: { name: \"Info Desk\", email: \"info@somecompany.com\", phone: \"\",\n      company: \"\", company_size: \"\", budget: \"\", timeline: \"just exploring\",\n      message: \"\", source: \"website form\" } } },\n\n  { json: { body: { name: \"Bot Test\", email: \"not-an-email\", phone: \"12\",\n      company: \"\", budget: \"\", timeline: \"\", message: \"\", source: \"website form\" } } }\n];\n"
+      },
+      "id": "4b821f27-b1f2-4b9c-8169-d93dd35f1aa4",
+      "name": "Sample Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2704,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "21e482ea-f6c8-4bfb-a85c-f1acaaf18558",
+      "name": "Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        1520
+      ],
+      "webhookId": "ysynapse-lead-001",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Normalise first, validate second. Most \"duplicate\" bugs are really\n// formatting bugs: Sam@Co.com and sam@co.com are the same person,\n// (415) 555-0188 and +14155550188 are the same phone.\n// ---------------------------------------------------------------\n\nconst src = $json.body || $json.query || $json;\n\nconst clean = s => String(s == null ? '' : s).trim().replace(/\\s+/g, ' ');\nconst titleCase = s => clean(s).toLowerCase().replace(/(^|[\\s'-])\\w/g, c => c.toUpperCase());\n\nconst email = clean(src.email).toLowerCase();\nconst rawPhone = clean(src.phone);\nconst digits = rawPhone.replace(/\\D/g, '');\n\n// naive E.164. production uses libphonenumber with the client's default region.\nlet phone = '';\nif (digits.length === 11 && digits.startsWith('1')) phone = '+' + digits;\nelse if (digits.length === 10) phone = '+1' + digits;\nelse if (digits.length === 11 && digits.startsWith('0')) phone = '+44' + digits.slice(1);\nelse if (digits.length >= 10) phone = '+' + digits;\n\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;\nconst DISPOSABLE = ['mailinator.com','guerrillamail.com','10minutemail.com','tempmail.com','yopmail.com','trashmail.com'];\nconst ROLE = ['info','admin','sales','support','contact','hello','office','enquiries','noreply','no-reply'];\n\nconst domain = email.split('@')[1] || '';\nconst local = email.split('@')[0] || '';\n\nconst errors = [];\nconst warnings = [];\n\nif (!email) errors.push('email missing');\nelse if (!EMAIL_RE.test(email)) errors.push('email malformed');\nelse if (DISPOSABLE.includes(domain)) errors.push('disposable email domain');\n\nif (ROLE.includes(local)) warnings.push('role-based inbox, not a person');\nif (!clean(src.first_name) && !clean(src.name)) warnings.push('no first name');\nif (rawPhone && !phone) warnings.push('phone could not be normalised');\nif (!rawPhone) warnings.push('no phone supplied');\n\n// split \"Dana Whitfield\" if the form only had one name field\nlet first = clean(src.first_name), last = clean(src.last_name);\nif (!first && src.name) {\n  const parts = clean(src.name).split(' ');\n  first = parts.shift() || '';\n  last = parts.join(' ');\n}\n\nreturn [{ json: {\n  valid: errors.length === 0,\n  errors, warnings,\n  lead: {\n    first_name: titleCase(first),\n    last_name: titleCase(last),\n    email, phone,\n    company: clean(src.company),\n    company_size: clean(src.company_size),\n    budget: clean(src.budget),\n    timeline: clean(src.timeline),\n    message: clean(src.message),\n    source: clean(src.source) || 'website form',\n    submitted_at: new Date().toISOString()\n  }\n}}];\n"
+      },
+      "id": "f0f1798f-5edd-4845-827e-523a0b415c0b",
+      "name": "Validate & Normalise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2928,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-valid",
+                    "leftValue": "={{ $json.valid ? 'yes' : 'no' }}",
+                    "rightValue": "yes",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "valid"
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "fallbackOutput": 1
+        }
+      },
+      "id": "add77337-8f53-4d4f-978a-3f6422a588fd",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3152,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Dedupe before create, never after.\n//\n// Search on email AND phone separately. The awkward case is when each\n// matches a DIFFERENT existing contact - that is two records for one\n// human, and it needs a person to merge them, not an automation.\n//\n// Production replaces the mock below with:\n//   GET /contacts/search/duplicate?email=...   (GHL)\n//   GET /contacts/search/duplicate?phone=...\n// ---------------------------------------------------------------\n\nconst lead = $json.lead;\n\n// mock CRM. production: two GHL search calls.\nconst EXISTING = [\n  { id: 'ghl_c001', email: 'dana.whitfield@northgateroofing.com', phone: '+14155550188', name: 'Dana Whitfield', owner: 'ghl_u_sam' },\n  { id: 'ghl_c002', email: 'marcus@brightpathhvac.com',           phone: '+14155550231', name: 'Marcus Reed',   owner: 'ghl_u_priya' }\n];\n\nconst byEmail = lead.email ? EXISTING.find(c => c.email === lead.email) : null;\nconst byPhone = lead.phone ? EXISTING.find(c => c.phone === lead.phone) : null;\n\nlet dedupe;\nif (byEmail && byPhone && byEmail.id !== byPhone.id) {\n  dedupe = { status: 'conflict', reason: 'email and phone match two different contacts',\n             matches: [byEmail.id, byPhone.id], action: 'route to human, do not write' };\n} else if (byEmail || byPhone) {\n  const m = byEmail || byPhone;\n  dedupe = { status: 'duplicate', matched_on: byEmail ? 'email' : 'phone',\n             contact_id: m.id, existing_owner: m.owner, action: 'update existing, do not create' };\n} else {\n  dedupe = { status: 'new', action: 'create contact' };\n}\n\nreturn [{ json: { ...$json, dedupe } }];\n"
+      },
+      "id": "1f7f29c5-1da0-4ffc-8b55-c1ace5d14885",
+      "name": "Check for Duplicates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3584,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Rules first, AI second.\n//\n// Rules are auditable. When sales asks why a lead was marked cold you can\n// point at a line. An LLM score alone cannot be explained, cannot be\n// tested, and drifts. AI is the fallback for the free-text message only.\n// ---------------------------------------------------------------\n\nconst lead = $json.lead;\nconst w = $json.warnings || [];\nlet score = 0;\nconst reasons = [];\n\n// budget\nconst budgetNum = parseInt(String(lead.budget).replace(/\\D/g, ''), 10) || 0;\nif (budgetNum >= 5000)      { score += 35; reasons.push(`budget ${budgetNum} >= 5000 (+35)`); }\nelse if (budgetNum >= 1500) { score += 20; reasons.push(`budget ${budgetNum} >= 1500 (+20)`); }\nelse if (budgetNum > 0)     { score += 5;  reasons.push(`budget ${budgetNum} below range (+5)`); }\nelse                        { reasons.push('no budget given (0)'); }\n\n// timeline\nconst t = String(lead.timeline).toLowerCase();\nif (/asap|immediate|this week|urgent/.test(t))        { score += 25; reasons.push('timeline urgent (+25)'); }\nelse if (/month|30 day|4 week|quarter/.test(t))       { score += 15; reasons.push('timeline near term (+15)'); }\nelse if (/exploring|research|not sure|later|someday/.test(t)) { reasons.push('timeline exploratory (0)'); }\n\n// company size\nconst size = parseInt(String(lead.company_size).replace(/\\D/g, ''), 10) || 0;\nif (size >= 20 && size <= 200) { score += 20; reasons.push(`company size ${size} in target band (+20)`); }\nelse if (size > 200)           { score += 10; reasons.push(`company size ${size} above band (+10)`); }\nelse if (size > 0)             { score += 5;  reasons.push(`company size ${size} below band (+5)`); }\n\n// contactability\nif (lead.phone)  { score += 10; reasons.push('phone present (+10)'); }\nif (lead.company){ score += 5;  reasons.push('company named (+5)'); }\n\n// penalties\nif (w.includes('role-based inbox, not a person')) { score -= 15; reasons.push('role inbox (-15)'); }\nif (!lead.message)                                { score -= 5;  reasons.push('no message (-5)'); }\n\nscore = Math.max(0, Math.min(100, score));\nconst band = score >= 60 ? 'hot' : score >= 35 ? 'warm' : 'cold';\n\n// intent from the free-text message. keyword pass here; an LLM call slots\n// in at this point and only ever adjusts, never overrides the rules.\nconst m = String(lead.message).toLowerCase();\nlet intent = 'unclear';\nif (/quote|pricing|how much|cost|proposal/.test(m)) intent = 'pricing enquiry';\nelse if (/demo|call|meeting|speak|chat/.test(m))    intent = 'wants a conversation';\nelse if (/job|hiring|cv|resume|partnership/.test(m))intent = 'not a buyer';\n\nif (intent === 'not a buyer') { reasons.push('message reads as non-buyer, forced cold'); }\n\nreturn [{ json: { ...$json,\n  qualification: {\n    score,\n    band: intent === 'not a buyer' ? 'cold' : band,\n    intent,\n    reasons,\n    route: intent === 'not a buyer' ? 'archive'\n         : band === 'hot' ? 'call within the hour'\n         : band === 'warm' ? 'nurture sequence'\n         : 'newsletter only'\n  }\n}}];\n"
+      },
+      "id": "973b989c-41ea-46b8-8189-95b0ce2af2c4",
+      "name": "Qualify Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3808,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Demo stand-in for the CRM write.\n// Production: POST /contacts/ or PUT /contacts/{id} on GHL with the\n// Version: 2021-07-28 header, or the Zoho equivalent.\n\nconst d = $json.dedupe;\nconst q = $json.qualification;\nconst l = $json.lead;\n\nif (d.status === 'conflict') {\n  return [{ json: { ...$json, crm: { written: false, action: 'held for manual merge', matches: d.matches } } }];\n}\n\nconst id = d.status === 'duplicate' ? d.contact_id : 'ghl_' + Math.random().toString(36).slice(2, 10);\n\nreturn [{ json: { ...$json, crm: {\n  written: true,\n  action: d.status === 'duplicate' ? 'updated existing contact' : 'created contact',\n  contact_id: id,\n  tags: [q.band, q.intent, l.source].filter(Boolean),\n  custom_fields: { lead_score: q.score, qualification_route: q.route }\n}}}];\n"
+      },
+      "id": "fc293603-dc16-497b-b3c2-4e58437b3681",
+      "name": "Write to CRM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4240,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Demo stand-in for the follow-up. One email, triggered on band.\n// Production: GHL workflow trigger by tag, or a Gmail/SendGrid node.\n\nconst q = $json.qualification;\nconst l = $json.lead;\nconst name = l.first_name || 'there';\n\nconst templates = {\n  hot:  { subject: `${name}, quick call this week?`,\n          body: `Hi ${name},\\n\\nThanks for getting in touch about ${l.message ? l.message.slice(0, 60) : 'your enquiry'}.\\n\\nGiven your timeline I'd rather talk than type. Are you free for 15 minutes tomorrow or Thursday?\\n\\nThanks` },\n  warm: { subject: `${name}, following up`,\n          body: `Hi ${name},\\n\\nThanks for reaching out. Sending over a short overview of how this usually works and what it costs.\\n\\nHappy to answer anything by email first.\\n\\nThanks` },\n  cold: { subject: `Thanks for getting in touch`,\n          body: `Hi ${name},\\n\\nThanks for your message. I've added you to our list and will be in touch when there's something relevant.\\n\\nThanks` }\n};\n\nif (q.route === 'archive') {\n  return [{ json: { ...$json, followup: { sent: false, reason: 'non-buyer, archived' } } }];\n}\n\nconst t = templates[q.band];\nreturn [{ json: { ...$json, followup: {\n  sent: true, to: l.email, delay: q.band === 'hot' ? 'immediate' : '2 hours',\n  subject: t.subject, body: t.body\n}}}];\n"
+      },
+      "id": "2a483c51-579a-4b59-9893-8d0e6011cb34",
+      "name": "Queue Follow-up Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4464,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// One notification per lead, to the channel. Hot leads get an @here.\n// Production: Slack post, or Teams via Graph.\n\nconst q = $json.qualification, l = $json.lead, c = $json.crm, d = $json.dedupe;\n\nconst flag = d.status === 'conflict' ? 'NEEDS MERGE'\n           : d.status === 'duplicate' ? 'DUPLICATE, updated'\n           : q.band.toUpperCase();\n\nconst lines = [\n  `${flag}  -  ${l.first_name} ${l.last_name}`.trim(),\n  l.company ? `${l.company}${l.company_size ? `, ${l.company_size} staff` : ''}` : null,\n  `${l.email}${l.phone ? '   ' + l.phone : ''}`,\n  ``,\n  `Score ${q.score}/100   ${q.intent}`,\n  `Next: ${q.route}`,\n  q.reasons.length ? `Why: ${q.reasons.slice(0, 3).join(', ')}` : null,\n  ``,\n  c.written ? `CRM: ${c.action} (${c.contact_id})` : `CRM: ${c.action}`,\n  $json.followup && $json.followup.sent ? `Email queued: ${$json.followup.subject}` : `No email sent`\n].filter(x => x !== null);\n\nreturn [{ json: {\n  channel: q.band === 'hot' ? '#sales-hot' : '#sales-inbound',\n  mention: q.band === 'hot' ? '@here' : null,\n  message: lines.join('\\n'),\n  summary: { name: `${l.first_name} ${l.last_name}`.trim(), score: q.score, band: q.band,\n             crm_action: c.action, email_sent: !!($json.followup && $json.followup.sent) }\n}}];\n"
+      },
+      "id": "41bdb92b-bb8c-40a3-ac54-4f4841c16c8d",
+      "name": "Notify Sales",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4912,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://services.leadconnectorhq.com/contacts/search/duplicate?locationId=REPLACE_LOCATION_ID&email={{ $json.lead.email }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cc7613cf-0d79-453c-8aaa-cd3e36d53555",
+      "name": "GHL: Search Duplicate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3360,
+        1632
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ locationId: 'REPLACE_LOCATION_ID', firstName: $json.lead.first_name, lastName: $json.lead.last_name, email: $json.lead.email, phone: $json.lead.phone, companyName: $json.lead.company, source: $json.lead.source, tags: [$json.qualification.band, $json.qualification.intent], customFields: [{ key: 'lead_score', field_value: $json.qualification.score }] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d226afa8-ec1d-4e34-8768-f241dfd99bab",
+      "name": "GHL: Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4032,
+        1632
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.lead.email }}",
+        "subject": "={{ $json.followup.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.followup.body }}",
+        "options": {}
+      },
+      "id": "371d659e-6809-4c75-a6a1-4bcfed1d75df",
+      "name": "Send Follow-up",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4688,
+        1632
+      ],
+      "webhookId": "b6f3cece-aa03-4c11-8e4a-e3b1082da776",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $json.channel }}"
+        },
+        "text": "={{ ($json.mention ? $json.mention + '\\n' : '') + $json.message }}",
+        "otherOptions": {}
+      },
+      "id": "750167eb-a6e2-4b49-8fde-4021fc0383f1",
+      "name": "Slack: Notify Sales",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        5120,
+        1632
+      ],
+      "webhookId": "e6c734c1-f614-4683-9c3b-3439f857115d",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Sample Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Leads": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "GHL: Search Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Search Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Check for Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check for Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Qualify Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualify Lead": {
+      "main": [
+        [
+          {
+            "node": "GHL: Upsert Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Upsert Contact": {
+      "main": [
+        [
+          {
+            "node": "Write to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write to CRM": {
+      "main": [
+        [
+          {
+            "node": "Queue Follow-up Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Follow-up Email": {
+      "main": [
+        [
+          {
+            "node": "Send Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sales": {
+      "main": [
+        [
+          {
+            "node": "Slack: Notify Sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalise": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "79c2b433-9685-4854-8ec5-ee444a78cd99",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "6p47n5NEAL6Fyovd",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-07T13:55:35.825Z",
+      "createdAt": "2026-09-07T13:55:35.825Z",
+      "id": "KfEY81YcsvLzmoRu",
+      "name": "lead-automation"
+    },
+    {
+      "updatedAt": "2026-09-06T19:41:13.451Z",
+      "createdAt": "2026-09-06T19:41:13.451Z",
+      "id": "z1LR9E41SIvgbtFX",
+      "name": "ghl"
+    }
+  ]
+}

@@ -1,0 +1,1380 @@
+{
+  "name": "Automation 4: Customer Updates and Rebooking (Demo + Live)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e4378740-c600-4308-8abd-19102bbf8063",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4800,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "a286b102-5d7d-4a41-8b11-188d2c0e3f04",
+      "name": "Every 15 Min (Live)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -4800,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything that changes per business lives here.\n// Run Demo -> sample tracker, \"now\" is Thu 10/22/2026 at 12:00. Every 15 Min (Live) -> the real Sheet.\nlet demo;\ntry { demo = $('Run Demo').isExecuted; } catch (e) { demo = false; }\n\nreturn [{ json: {\n  demo,\n  now: demo ? '2026-10-22T16:00:00Z' : new Date().toISOString(),\n  timezone: 'America/New_York',\n  business: { shortName: 'Peach State Express', signature: 'Dee Okafor\\nPeach State Express\\n(470) 555-0142' },\n  quietDays: 30,     // a direct customer with no load for this long gets one check-in\n  checkinHour: 9,    // check-ins go out at 9am\n  sendFrom: 8, sendUntil: 18,   // thank-yous only go out in working hours\n  demoInbox: 'vulture1875@gmail.com',   // Run Demo really sends every email here, with a banner. '' = simulate\n  report: { to: 'vulture1875@gmail.com', onDemo: true, onLive: false },\n  sheet: { id: 'PASTE_GOOGLE_SHEET_ID', loadsTab: 'Loads', customersTab: 'Customers' },\n}}];"
+      },
+      "id": "6ec69d66-c2c9-4cad-9fd1-92b373e0c3b7",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4576,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "71425f9f-9d47-4d3c-b284-264108d9aa64",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5f22908e-4f18-4397-9638-ed3f521a2333",
+      "name": "Demo Tracker?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -4368,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo stand-in for the Google Sheet at noon on Thu 10/22. [U:step date] in Notes = customer already told.\nconst pod = (n, b) => [{ filename: n, mimeType: 'application/pdf', base64: b }];\nconst L = (rowNumber, loadId, customer, type, ref, origin, destination, pickupDate, pickupTime, deliveryDate, deliveredAt, receivedBy, podReceived, podException, invoiceNo, invoiceDate, terms, paidDate, notes, files = []) =>\n  ({ rowNumber, loadId, customer, type, ref, origin, destination, pickupDate, pickupTime, deliveryDate, deliveredAt, receivedBy, podReceived, podException, invoiceNo, invoiceDate, terms, paidDate, notes, files });\nreturn [{ json: {\n  cols: { notes: 'X' }, customerCols: { lastCheckin: 'G' },\n  loads: [\n    L(6, 'PSE-1022', 'Gwinnett Print Co', 'Direct', 'GPC-311', 'Duluth, GA', 'Chattanooga, TN', '2026-09-01', '', '2026-09-01', '', '', 'Y', 'N', 'INV-2026-0119', '2026-09-01', 15, '2026-09-14', ''),\n    L(7, 'BRL-77455', 'Blue Ridge Logistics', 'Broker', 'BRL-77455', 'Gainesville, GA', 'Asheville, NC', '2026-08-24', '', '2026-08-24', '', '', 'Y', 'N', 'INV-2026-0123', '2026-08-25', 30, '', 'Detention disputed'),\n    L(8, 'PSE-1029', 'Southside Florist Supply', 'Direct', 'SFS-0907', 'Atlanta, GA', 'Athens, GA', '2026-09-10', '', '2026-09-10', '', '', 'Y', 'N', 'INV-2026-0128', '2026-09-10', 15, '2026-09-22', ''),\n    L(9, 'PSE-1031', 'Magic City Machine Works', 'Direct', 'MCM-220', 'Norcross, GA', 'Birmingham, AL', '2026-09-05', '', '2026-09-05', '', '', 'Y', 'N', 'INV-2026-0129', '2026-09-05', 15, '', ''),\n    L(10, 'PSE-1041', 'Peachtree Precision Parts', 'Direct', 'PO 7781-A', 'Norcross, GA', 'Charlotte, NC', '2026-10-01', '', '2026-10-01', '', '', 'Y', 'N', 'INV-2026-0141', '2026-10-01', 15, '2026-10-20', 'Quote Q-2026-0388'),\n    L(11, 'PSE-1076', 'Peachtree Precision Parts', 'Direct', 'PO 7841', 'Norcross, GA', 'Macon, GA', '2026-10-21', '', '2026-10-21', '', '', 'Y', 'Y', '', '', 15, '', \"[U:pickup 2026-10-21] POD exception: Rec'd 11 of 12 ctns\"),\n    L(12, 'PSE-1077', 'Midtown Signs & Graphics', 'Direct', 'MSG-4610', 'Atlanta, GA', 'Savannah, GA', '2026-10-21', '', '2026-10-21', '', '', 'Y', 'N', 'INV-2026-0153', '2026-10-21', 30, '', '[U:pickup 2026-10-21] [U:delivered 2026-10-21]'),\n    L(13, 'PSE-1078', 'Hartwell Dental Lab', 'Direct', 'HDL-1012', 'Athens, GA', 'Atlanta, GA', '2026-10-22', '09:05', '2026-10-22', '10:52', 'A. Brooks', 'Y', 'N', 'INV-2026-0155', '2026-10-22', 15, '', '[U:pickup 2026-10-22]', pod('PSE-1078_POD_2026-10-22.pdf', 'JVBERi0xLjQKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUiAvRjMgNCAwIFIKPj4KZW5kb2JqCjIgMCBvYmoKPDwKL0Jhc2VGb250IC9IZWx2ZXRpY2EgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YxIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKMyAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYS1Cb2xkIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMiAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjQgMCBvYmoKPDwKL0Jhc2VGb250IC9UaW1lcy1JdGFsaWMgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YzIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNSAwIG9iago8PAovQ29udGVudHMgOSAwIFIgL01lZGlhQm94IFsgMCAwIDYxMiA3OTIgXSAvUGFyZW50IDggMCBSIC9SZXNvdXJjZXMgPDwKL0ZvbnQgMSAwIFIgL1Byb2NTZXQgWyAvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJIF0KPj4gL1JvdGF0ZSAwIC9UcmFucyA8PAoKPj4gCiAgL1R5cGUgL1BhZ2UKPj4KZW5kb2JqCjYgMCBvYmoKPDwKL1BhZ2VNb2RlIC9Vc2VOb25lIC9QYWdlcyA4IDAgUiAvVHlwZSAvQ2F0YWxvZwo+PgplbmRvYmoKNyAwIG9iago8PAovQXV0aG9yIChhbm9ueW1vdXMpIC9DcmVhdGlvbkRhdGUgKEQ6MjAyNjEwMDcyMzE0MTkrMDEnMDAnKSAvQ3JlYXRvciAoYW5vbnltb3VzKSAvS2V5d29yZHMgKCkgL01vZERhdGUgKEQ6MjAyNjEwMDcyMzE0MTkrMDEnMDAnKSAvUHJvZHVjZXIgKFJlcG9ydExhYiBQREYgTGlicmFyeSAtIFwob3BlbnNvdXJjZVwpKSAKICAvU3ViamVjdCAodW5zcGVjaWZpZWQpIC9UaXRsZSAodW50aXRsZWQpIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKOCAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDUgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago5IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDIxNTUKPj4Kc3RyZWFtCkdhdTEvOTYyIjMmQkY2ZU1RWVtONSYqc2VJZVpCP0BeQ3VEXmduTmVcSV5OOV1ZV09GQTxYb1txIy5bNllUOmMoX1JTL0w1VDM1TTtRS1xtZWdRXlY9OEAyZzYxaE9bLWROSlU6JCE8bDxgZ2hBPDBXc08+YSc0KEgrXEYmKT9JaVZZU19MSzVLcTtSRGc2WS1kYVIvZzckRDc/bDQmTC5pdWI4dU1vcVo6U0JRVXRgdVguJzZZQis/QCdvTCNWJ0lSKj5MQytKWlRbJ0ROaFkpVkt0XicoZTUxKGlxUFRNaEk8UypTbCgvO1E/L3NdbGMtPyshMCRLXDZDcDtQbDgqS1w4bFIsa05oYVdqNWMtaClrW0crcWM+OmY0UDRlXy0kTGo0QUAuZkdIQzRGKT1dTFA8SE0pLjFdNE0jNFYsT1xgNz1RQlU5bFQkOFVbb0oyYzJgVSldSUdMdUYkNChGJW9vTkJ0a0BfO002WF1AOVdmIjhuWTdaMT1RKU1hIk1RXD89QUJZJD82MC5aPmQ7bWhfSWxiMmNTaEgmc0NUQldqVTdYRCRUMTk/WSJaYEdwU1JeU2ElWWwyW2c1ITBsJmBQSkUvbkdnMT1WcSM4UEcuNFMtVmkxLkhGaywuPjshMj5GTklkP11CWyYyPWlcUiVsQmAqMnI9az8sTC9NTmE4YiFyN2BoOkk/TyVUMlVzXSElRUJxIi8xKUA1MlFWWVZQJlAnb1BSTTt0OUJ1Pj90T15CW2Y5JWZqImtlaStdcVZvLGVSWFFrKE1pYW04ZTpaWnNfXDUrPTZhVlhqay8qb142MGA/LHI+Zk4qYElePzNZNFIuazcyQmZWXUIpODxkZTNVRGZhSCZIaCFnKUNMb2I6c2I3PSdFOV1sSSVsVzA9UkUkIlBpRW1NMyonYzxMPD4hKmQ3NyNwW0M1R1pEN09jV2d1WD5qZmJGc3FNQF1KV3RLP1tZVm8lPTgydUcyTVVlblU3NWU+XF5hV2M3QmEqJUguNk9ZVyIsakRJZEVUPmkzU2d1dCU/OWZJWmg3ZiVJVG1oZWg+K2EtUFpoZTFOQFE2NkdJMVtdKjJIb11dbT5vSFdHYitjJW42OTJtZWRhc0lzNlIvLjcxYnEtPjxgIWNHU2x1Y1RoZiNbaVowYzBqdS1LVStEI0o9czlSLjpeTnNsITBVMz5fVEpaZyQlLmswPzNHLT8qKD5jJU9RWnReXnM/aikkR0BZJCJnb0hkVGIyVyVbKVU3XiNYKFRIJChbNUZWXi9ALVJYamVcTTNUTD1EL3FzSWwtVzVhZ0lXbj4pYkRLWzQhXm00JCdAUkZBIT1fV2JPVWxpPWVOLVg9L0I/VSEvRUgkOlBGb2g4YD80X2dzTj4tKD8tQSkmb0RVKSJXTlAxNiUhZGssVGdhUlI8UDVlP3BzPmNEWnVUIzZGNGgzb1VOPj5xZTVDbGdAaS8haG40KkgjaV5MNmYhWlUjJz9kcV87ZTtOXjUocjlGMlZGOUFSPyIqPzcuamhIQkdnRD5HZ0shaXAzXk9LJSVQSW1nJGdyR0csU0tqRlAtV2RgVW1CcDdWZ1VQX28wb14pSGZJNEN1aUYjKWQuWTBESWE/XV8zJTYjRW9bUDYrXCstRGRISnJzMiFpUi82alFyNlFSNlFiMCNYT2UuTF8lWzRIQVZPQnQxMzI0PUduSWdAN3BRaURlZURVSHNfSi8tQTlyRlYoOic6a29ELF8yK2x1Om4iP2NMLiVYYkc3Ny5NLVw7SjlGQXVCZSZwVVJoKjp0RFNYTF9pJGlqbj89JWlnLW4iXW8wUTgyUTMoKXJRSztrVlRgaGFILytoUDJWWStWTHJvTDxMWDFXMGRYM0NTRkBzTi0tZkgsbixZPlFOXClySmMkRCc2IyhlMmooMmwrY1tOcnQwcyVla11rNSZSYUBXPGQrN2BkaXIjPkFfdV5VViwlVEdWXDFjWWwiJ0FTY25WSm8kajBZX15rVSNTNTNHYW5mM2YrdFRJOi1HbE42OyI9YG1WJzknXFVPY25FXC08OUpFdFRXTCdrXiU+TnJSMmpYXSg2QGNRUXNyU080T3AwYGIzIyZLcy8wYlNWIW8sYVo+Vy9SbmhvYWYvU1UkLVg3c2NPQWY8LEBFNDozRExfUyZlclc0NEpyYF8zMFE8RUB1YnU4KiguU3Q+Lmk5Ny9WSDVOWnVKQkNNMyxzVycjbkhHOFhENFk9WFBOZ2pObmAvMyhSQzMsST4yRCdKQmIiIilNaWFUQ0FQL00qdE5nME1KY0QldSpZT2QqcUFvb0JyVjE5WDxDRzBOJURea20oWTZQZFNhbmYhaTV0K05KODhCL00+VTQ9UTFLNExiKlw/Zl1EYXIxIVdZbzxuSm5xV29ub2NgNiskWU5eRi9COkkuXT4mTW9wY1plUUFbQG0mRVdmUD9nUCYiLlltWD9GT0RENEVvMmIiWXQnT0Nfcy9hU01CQ2lEa1QodCIjJFFkOHRdUD5zKUVVT0pubmYyYGonZG1aKjgmTyUjJVZRZj8xR2NzRz1FIjFtbEMvcmxyWFNDXkAhUF4vYWg3KWRsP2pQaCxwPzZDIj1KOV1fZlknLz4+S109WTdlM1EzPys4Xl9hRjlgKGNKLVlCcUNTXGc0NWJlbEhqQDcmbjNLZFYyYCwwaGkxQENyLzBgbiNfO10yMStFU1AoKFZUZj4zUSc2JDU5NTJyY2JDTnMvYSJSLjRabUstMDlNVUtTUUQ5K3BZJXUvaU9vSkUkMFpVKDROVi0vayZvayJHPC1gWjFtbW9CUy8xLkprWzEmc19gaUVuRGFhUUdsKk5BaitwKilOIT1hP2RuKCc9b28sZlhvZSxvfj5lbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCAxMAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDExMiAwMDAwMCBuIAowMDAwMDAwMjE5IDAwMDAwIG4gCjAwMDAwMDAzMzEgMDAwMDAgbiAKMDAwMDAwMDQ0MSAwMDAwMCBuIAowMDAwMDAwNjM0IDAwMDAwIG4gCjAwMDAwMDA3MDIgMDAwMDAgbiAKMDAwMDAwMDk2MyAwMDAwMCBuIAowMDAwMDAxMDIyIDAwMDAwIG4gCnRyYWlsZXIKPDwKL0lEIApbPGRhMzBiZDgwMzM3MzQxNmEzZjI0MmMwMDllMjMxZDkyPjxkYTMwYmQ4MDMzNzM0MTZhM2YyNDJjMDA5ZTIzMWQ5Mj5dCiUgUmVwb3J0TGFiIGdlbmVyYXRlZCBQREYgZG9jdW1lbnQgLS0gZGlnZXN0IChvcGVuc291cmNlKQoKL0luZm8gNyAwIFIKL1Jvb3QgNiAwIFIKL1NpemUgMTAKPj4Kc3RhcnR4cmVmCjMyNjgKJSVFT0YK')),\n    L(14, 'RFB-560044', 'Ridgeline Freight Brokerage LLC', 'Broker', 'RFB-560044', 'Atlanta, GA', 'Buford, GA', '2026-10-22', '08:15', '2026-10-22', '11:40', 'C. Dunn', 'Y', 'N', 'INV-2026-0156', '2026-10-22', 30, '', '[U:pickup 2026-10-22]', pod('RFB-560044_POD_2026-10-22.pdf', 'JVBERi0xLjQKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUiAvRjMgNCAwIFIKPj4KZW5kb2JqCjIgMCBvYmoKPDwKL0Jhc2VGb250IC9IZWx2ZXRpY2EgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YxIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKMyAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYS1Cb2xkIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMiAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjQgMCBvYmoKPDwKL0Jhc2VGb250IC9UaW1lcy1JdGFsaWMgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YzIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNSAwIG9iago8PAovQ29udGVudHMgOSAwIFIgL01lZGlhQm94IFsgMCAwIDYxMiA3OTIgXSAvUGFyZW50IDggMCBSIC9SZXNvdXJjZXMgPDwKL0ZvbnQgMSAwIFIgL1Byb2NTZXQgWyAvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJIF0KPj4gL1JvdGF0ZSAwIC9UcmFucyA8PAoKPj4gCiAgL1R5cGUgL1BhZ2UKPj4KZW5kb2JqCjYgMCBvYmoKPDwKL1BhZ2VNb2RlIC9Vc2VOb25lIC9QYWdlcyA4IDAgUiAvVHlwZSAvQ2F0YWxvZwo+PgplbmRvYmoKNyAwIG9iago8PAovQXV0aG9yIChhbm9ueW1vdXMpIC9DcmVhdGlvbkRhdGUgKEQ6MjAyNjEwMDcyMzE0MTkrMDEnMDAnKSAvQ3JlYXRvciAoYW5vbnltb3VzKSAvS2V5d29yZHMgKCkgL01vZERhdGUgKEQ6MjAyNjEwMDcyMzE0MTkrMDEnMDAnKSAvUHJvZHVjZXIgKFJlcG9ydExhYiBQREYgTGlicmFyeSAtIFwob3BlbnNvdXJjZVwpKSAKICAvU3ViamVjdCAodW5zcGVjaWZpZWQpIC9UaXRsZSAodW50aXRsZWQpIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKOCAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDUgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago5IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDIxOTIKPj4Kc3RyZWFtCkdhdTEvRDAkVzsmXWBmIy5DcHVeUCJVTiE0P3IkTUpzREFlJDkzNCJMVDVcZyZAUkUtcF5rU1JXcSwtP24oQy1xRkwjXmAncmNfU1NYSm87VCdrTS5Ycy9eUFErcllFNy0/R0BcUFQoWWVhSCg0QEF0bFlXLWU/Uy1LWGdzcHVTWW4iVzElT0BiKSJlV04sLTZuYD5maFNXQ3NXVkFFMkE3Y1ZWUCVvaVJlbDlGbCZSNCQ2NEhjIjc4XWUsWSZmdWZNRVAsdEpYTVExakRya2hUVSdUSHVab0o+M3JMM2Y/PlQyLyxWX1xxRjI/ZDQ9Ums9aCRMRkxOZHVbUSVkJlxDJzw/M2xBSGQ+Ly9IX3FfIlViai1cZl1tOXQ0RmcxLF4ma21ibjdCMmhWJmcqbDJsRWZNTi5PN3Ioaj0rJyRJJFxFVkBAaFNTT1J1UjVgNEpSaTFvU1MrQ2Y8XHJjbysrWEtvKm5LKk8rJFlbXEQ/ISJqKGM/KmZtXlV0Y3U6QC1vRjh0TjAkQWhXLFtLMkIlX0Y8UFwoPlRLSV9GQ1xxPCRTZDw7aXFPPmksXCVpMzZAIyV1XDNMamFgOkhga1VTSi0iI2hMQUtKSXBUIy9tbWwoZjUpOjVcJUE8dVlcZ2RGW0w+ZHUpO2VHKWJecj4vOSNMbWRCXTBjJHJJdDghX2opZ2lMJzcxPDZsbmUrRzw7NTVqMixBRiZbVF1EJnI5Rm1FbkJpbGJjdDY2cT42RzkrUyliOWo9cW9ELG5gRzZoYTRDdDxGMT1GUigySjR1bSNcJ09zJW00RlVibkZXWiMuOmUhMl9uTz9FNy5kVyM5bCNwZG07ZlxHazJgLjFSOFdYN289amZvPjVKYjFuSFozUFtaZGJeRFs4MExXbzg9ZlgyaVpxSzZdL1NhMj4zXTNpcGdoRU4sbV80ISVmbjdhaCsyYC5gdTNSc3UoRFdTdF9aUlsvbExAXkdyTnFza0IlWkQ3T2NXYHFHQmptUSxkcCpebzY8SmdIUj08IiYvLGIyZF5gVGpxRihgUCdfaTorI0lDJzMiZyhIZWFFJXFpLTFucik9YDliNiNmNmBZUzRAQ25NU204cDMhR1ErTl09LlFfUTJOQlNLW3U2YD5lRV8/WU8vbCVAZ0g9UFwmY2xyUjVMVFIpOkZNVlRqOW9nZkwrbjEvJXJhP1Y6cjs7XCM2QVg3WWVzVUs5OHJBbWNpaCoxZlBRYzpMMjlhM0MiVG91XyhcSWZBW0tBNk1HWlliTXQ3ayEhJjs+WzppZjI/NjtuTFBDO2RHR08rcG5WI2A7X2JQUnRGJUFGXy9AQycpJWJMY2QuMm9ROnIzJ2Y3Smg2aW90T09ObnQ6WjEtdDIyKV8qLmZkUjMpRlEuaVlROmhAW05FZiEsN1czZmAiZlglLUJHWW9kSlYiU2k6W2o/IStcUmI4Uk90PF8tVyJZRkYwRm0tb1JbYV0pblpwTEcpR0JsPSpjTF1SWEkkPWVvSmdlajZxQGgkRydEWjJAaFY5QT5ORFIiL1JJdDI6KDdBVzNpXCs0TlZpRmdgdD9Gblkiamo9N0pTb1B0KypIazY5L25kPHRqblkoOjdfZHFoLW9xZWwsQE01LklvWiFoLCpMNWRhWS5sWyVbJSQlRigkVFBHSmNLKidRMUhNZkI/LXB1VEdWcVE+JyMwIVFqczNRKiJCOV1DKW1CXlBKSip0Jk1LOlUjYEFzcT0oRUglMFA6UldiJW8rT05cOkhvJzsmRWRfJitoRm9cQkRwX2JGW3NtNlVNKHFhJEEoKGwvNHJkMEw4M28hPF9oIStIbSU1TlwrLWswSlhaMzpmMVhEWm0sWFZWQVJeOlIvZk5hR1QiTDNldE9fWCk5RlQ7JytONjpVRGM2X0IsT0FJcGk0YGQtJi5Aak9AaGJHJW1xXF0tTz1Sb3FORXEmaDBMaEk3WTdNMCgrOTZyT3NJKyxKImpsZUBwYWokLyk7IysqL2YwWkE2b1wmMC9zZ2EscmJobmgnXUlkL1BvXTYqVT03UGRDQmhJYVZjTDBKIz5ubDc8QzFPR11qOWAyUDx1I1AiISMlLXMkLVotbkhvWl9iKztbbyw4KSRSOU5BdEpWU0ZSJDVYZVNqWDslL0YhZyVkLShyLCo2WmFAZDMnQXVNSy4qR2c1VCsiJEMrOjNBUkdmZF1eTUgvRD8tOEVEV1guRFM5YzknPWw2RklsOGsrSkVaWUdTWD1mLSRvWTxjPSJQcWBFKy5FMVB0cjVfLVs6OiFBRT0kIW5ZQGdXNkowJW08QyotMEslOGpVUSNZW202SkJwZ2BNLjlLUCtWdDIwXG9qalgmImNfcllnVEVCVDkiV1A/V0E/JjNVXjxWc04sPjFySUFiKyRQQzM3QGVjOj1MZSUySWhdI0VRXjc9Si44Xis0X2BeTlE3LFguQURBcS5mYEdDS2JaQF9ldDU3XCkkYihJOT5zSEpnTlFfck8sc1prMTZZWlxmV0BoIlpRKURcMHNeclVBTmlWTFApaz43TmhHODZsMFRFNSdxdU9pMk4qN3FOV1s+Pk4+M1orMCFVV1AyNWNhTWJWTSZAMitsVj48a1xjWC89Lm5SKFZlRSFsI11SNG5db1o/amJ1UUheUTBtSDJSdT1yPElFP04/IW1uLSNdNlFxdTJBKio6NyMpNTUpI1JmO0J0YSE6b0NLNDQjcEI4UGxVSUxBITs9NG5EUig3QU9RQj0/bG1ObVBiRCgjQid1IiM4OF80WTZPVWdVaitIV0lbW10zQF1PYEI0RSE5Xjs0Pm1yR0Zecj1vbk5haWB1K1hrZSI7a05XL1lubHAtIShIXD0vWmROTWFVOz0yZ3NecUNnNzhHZlstUi10dFpTUl4oQlglNDM7PCVJMWIzMVQ6JTRFJ2AzcX4+ZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgMTAKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDYxIDAwMDAwIG4gCjAwMDAwMDAxMTIgMDAwMDAgbiAKMDAwMDAwMDIxOSAwMDAwMCBuIAowMDAwMDAwMzMxIDAwMDAwIG4gCjAwMDAwMDA0NDEgMDAwMDAgbiAKMDAwMDAwMDYzNCAwMDAwMCBuIAowMDAwMDAwNzAyIDAwMDAwIG4gCjAwMDAwMDA5NjMgMDAwMDAgbiAKMDAwMDAwMTAyMiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzxlOTEyYWY5OWE5OGYxZTM4ZTA0MDk3M2IzMGQ3NjYzNz48ZTkxMmFmOTlhOThmMWUzOGUwNDA5NzNiMzBkNzY2Mzc+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDcgMCBSCi9Sb290IDYgMCBSCi9TaXplIDEwCj4+CnN0YXJ0eHJlZgozMzA1CiUlRU9GCg==')),\n    L(15, 'PSE-1080', 'Peachtree Precision Parts', 'Direct', 'PO 7850', 'Norcross, GA', 'Charlotte, NC', '2026-10-22', '10:42', '', '', '', '', '', '', '', 15, '', ''),\n  ],\n  customers: {\n    'peachtree precision parts': { rowNumber: 2, contact: 'Lena Brooks', email: 'ap@peachtreeparts.example', updatesEmail: 'lena@peachtreeparts.example', lastCheckin: '' },\n    'hartwell dental lab': { rowNumber: 3, contact: 'Jamal Hart', email: 'billing@hartwelldental.example', updatesEmail: 'jamal@hartwelldental.example', lastCheckin: '' },\n    'midtown signs & graphics': { rowNumber: 4, contact: 'Marcus Lee', email: 'marcus@midtownsigns.example', updatesEmail: '', lastCheckin: '' },\n    'ridgeline freight brokerage llc': { rowNumber: 5, contact: 'Kayla Simmons', email: 'billing@ridgelinefreight.example', updatesEmail: 'tracking@ridgelinefreight.example', lastCheckin: '' },\n    'blue ridge logistics': { rowNumber: 6, contact: '', email: 'ap@blueridgelogistics.example', updatesEmail: '', lastCheckin: '' },\n    'southside florist supply': { rowNumber: 7, contact: 'Rosa Diaz', email: 'rosa@southsideflorist.example', updatesEmail: '', lastCheckin: '' },\n    'gwinnett print co': { rowNumber: 8, contact: 'Ana Ruiz', email: 'ana@gwinnettprint.example', updatesEmail: '', lastCheckin: '2026-10-02' },\n    'magic city machine works': { rowNumber: 9, contact: 'Ken Simms', email: 'ap@magiccitymachine.example', updatesEmail: '', lastCheckin: '' },\n  },\n}}];"
+      },
+      "id": "6f8c05d5-f65a-48e3-9004-89b8f20d71d7",
+      "name": "Sample Tracker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4144,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.sheet.id }}/values/{{ encodeURIComponent($('Config').first().json.sheet.loadsTab + '!A:Z') }}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {}
+      },
+      "id": "7e72ee1d-4605-4075-9d30-2baac2cba87e",
+      "name": "Sheets: Read Loads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -4144,
+        752
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.sheet.id }}/values/{{ encodeURIComponent($('Config').first().json.sheet.customersTab + '!A:Z') }}?dateTimeRenderOption=FORMATTED_STRING",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {}
+      },
+      "id": "8499c80c-467c-4572-834a-3668ff7547a2",
+      "name": "Sheets: Read Customers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -3920,
+        752
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Google Sheet -> loads + customers, matched by header names, so extra columns and title rows are fine.\nconst loadsRes = $('Sheets: Read Loads').first().json, custRes = $('Sheets: Read Customers').first().json;\nif (loadsRes.error) throw new Error(`Couldn't read the tracker: ${loadsRes.error.message || loadsRes.error}`);\nconst letter = i => { let s = '', n = i + 1; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };\nconst num = v => Number(String(v ?? '').replace(/[$,]/g, '')) || 0;\nconst iso = v => { const s = String(v || '').trim(); const m = /^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/.exec(s); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : s.slice(0, 10); };\nconst table = (rows, firstHeader, want) => { const h = rows.findIndex(r => String(r[0] || '').trim().toLowerCase() === firstHeader);\n  if (h < 0) return { h: -1, idx: {}, cols: {} }; const head = rows[h].map(x => String(x || '').trim().toLowerCase()); const idx = {}, cols = {};\n  for (const [k, v] of Object.entries(want)) { const i = head.findIndex(x => x === v || x.startsWith(v)); idx[k] = i; if (i >= 0) cols[k] = letter(i); } return { h, idx, cols }; };\nconst rows = loadsRes.values || [];\nconst L = table(rows, 'load id', { loadId: 'load id', customer: 'customer', type: 'type', ref: 'customer ref', pickupDate: 'pickup date', pickupTime: 'pickup time',\n  origin: 'origin', deliveryDate: 'delivery date', deliveredAt: 'delivered at', receivedBy: 'received by', destination: 'destination', podReceived: 'pod received',\n  podException: 'pod exception', invoiceNo: 'invoice #', invoiceDate: 'invoice date', terms: 'terms', paidDate: 'paid date', notes: 'notes' });\nif (L.h < 0) throw new Error('No \"Load ID\" header found in the Loads tab.');\nconst get = (r, idx, k) => idx[k] >= 0 ? (r[idx[k]] ?? '') : '';\nconst loads = rows.slice(L.h + 1).map((r, i) => ({ rowNumber: L.h + 2 + i, ...Object.fromEntries(Object.keys(L.idx).map(k => [k, get(r, L.idx, k)])) }))\n  .filter(l => l.loadId).map(l => ({ ...l, pickupDate: iso(l.pickupDate), deliveryDate: iso(l.deliveryDate), invoiceDate: iso(l.invoiceDate), paidDate: iso(l.paidDate),\n    terms: num(l.terms), podReceived: String(l.podReceived).trim().toUpperCase(), podException: String(l.podException).trim().toUpperCase(), notes: String(l.notes || '') }));\nconst crows = custRes.error ? [] : (custRes.values || []);\nconst C = table(crows, 'customer', { name: 'customer', email: 'billing email', contact: 'contact', updatesEmail: 'updates email', lastCheckin: 'last check-in' });\nconst customers = {};\nif (C.h >= 0) crows.slice(C.h + 1).forEach((r, i) => { const n = String(get(r, C.idx, 'name')).trim(); if (n) customers[n.toLowerCase()] = { rowNumber: C.h + 2 + i,\n  email: String(get(r, C.idx, 'email')).trim(), contact: String(get(r, C.idx, 'contact')).trim(), updatesEmail: String(get(r, C.idx, 'updatesEmail')).trim(), lastCheckin: iso(get(r, C.idx, 'lastCheckin')) }; });\nreturn [{ json: { cols: L.cols, customerCols: C.cols, loads, customers } }];"
+      },
+      "id": "5f860084-20e8-4374-85ee-224b0c92353f",
+      "name": "Read Tracker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3696,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "id": "a1938838-484f-4d46-803c-59f8606dcddc",
+      "name": "Tracker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3488,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loads picked up today that the customer hasn't heard about yet need a drive time for the ETA.\nconst cfg = $('Config').first().json, T = $('Tracker').first().json;\nconst today = new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cfg.now));\nconst list = T.loads.filter(r => r.pickupDate === today && !r.deliveryDate && !/\\[U:pickup /.test(r.notes || ''))\n  .map(r => ({ json: { loadId: r.loadId, origin: r.origin, destination: r.destination } }));\nreturn list.length ? list : [{ json: { loadId: '', origin: '', destination: '' } }];"
+      },
+      "id": "2dd8602f-d2c6-4541-9825-d570c8e7cc12",
+      "name": "Pickups Needing ETA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3264,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "0a9f5d25-7dee-4157-8af7-fa5272104de5",
+              "leftValue": "={{ $('Config').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0afb3128-7517-41b7-aead-d080aba4cda9",
+      "name": "Demo Maps?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -3040,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Demo stand-in for Google Maps drive times (minutes).\nconst table = { 'Norcross, GA|Charlotte, NC': 230, 'Athens, GA|Atlanta, GA': 85, 'Atlanta, GA|Buford, GA': 50 };\nreturn { json: { loadId: $json.loadId, minutes: table[`${$json.origin}|${$json.destination}`] || null } };"
+      },
+      "id": "a2e7ddfb-e700-4999-b24f-3605b5044091",
+      "name": "Maps (Simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2816,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://maps.googleapis.com/maps/api/distancematrix/json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "origins",
+              "value": "={{ $json.origin || 'none' }}"
+            },
+            {
+              "name": "destinations",
+              "value": "={{ $json.destination || 'none' }}"
+            },
+            {
+              "name": "units",
+              "value": "imperial"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20d148e6-e4f1-4093-ac78-76db22e04005",
+      "name": "Google Maps: Drive Time",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2816,
+        704
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const src = $('Pickups Needing ETA').item.json;\nconst el = $json.rows?.[0]?.elements?.[0];\nreturn { json: { loadId: src.loadId, minutes: el?.status === 'OK' ? Math.round(el.duration.value / 60) : null } };"
+      },
+      "id": "0949c5ae-2d52-4032-a954-fed689da7015",
+      "name": "Read Drive Time",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2608,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "id": "9447d201-2a13-4185-96a5-4cdc962400a1",
+      "name": "ETAs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2384,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The brain. Compares the tracker with what customers have already been told, and plans the updates.\n// Sends nothing itself. Every update is marked in the tracker's Notes as [U:step date] once it has gone.\nconst cfg = $('Config').first().json;\nconst T = $('Tracker').first().json;\nconst etas = Object.fromEntries($('ETAs').all().map(i => i.json).filter(e => e.loadId).map(e => [e.loadId, e]));\nconst store = $getWorkflowStaticData('global');\nconst sent = new Set(cfg.demo ? [] : (store.sentKeys || []));\nconst DAY = 864e5;\nconst fmt = (o) => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone, ...o }).format(new Date(cfg.now));\nconst today = fmt({ year: 'numeric', month: '2-digit', day: '2-digit' });\nconst hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.timezone, hour: '2-digit', hour12: false }).format(new Date(cfg.now)));\nconst nowHm = new Intl.DateTimeFormat('en-GB', { timeZone: cfg.timezone, hour: '2-digit', minute: '2-digit' }).format(new Date(cfg.now));\nconst diff = (a, b) => Math.round((new Date(a + 'T12:00:00Z') - new Date(b + 'T12:00:00Z')) / DAY);\nconst addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };\nconst md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;\nconst city = s => String(s || '').split(',')[0];\nconst esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\\n/g, '<br>');\nconst html = t => `<div style=\"font-family:Arial,sans-serif;font-size:14px\">${esc(t)}</div>`;\nconst sig = cfg.business.signature;\nconst roundUp15 = m => Math.ceil(m / 15) * 15;\nconst hm = s => { const m = /(\\d{1,2}):(\\d{2})/.exec(s || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };\nconst fmtHm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;\n\nconst actions = [], checked = [];\nconst marked = (row, step) => new RegExp(`\\\\[U:${step} `).test(row.notes || '') || sent.has(`${row.loadId}:${step}`);\nconst send = (key, a) => { if (sent.has(key)) return; actions.push({ type: 'email', key, ...a }); };\nconst cust = row => T.customers[(row.customer || '').toLowerCase()] || {};\nconst hello = c => `Hi${c.contact ? ' ' + c.contact.split(' ')[0] : ''},`;\n\nfor (const row of T.loads) {\n  const c = cust(row), to = c.updatesEmail || c.email, broker = /broker/i.test(row.type);\n  const ref = broker ? `load ${row.loadId}` : `your load ${row.loadId}${row.ref ? ` (ref ${row.ref})` : ''}`;\n  const say = result => checked.push({ loadId: row.loadId, customer: row.customer, result });\n  const mark = step => ({ rowNumber: row.rowNumber, notes: row.notes || '', loadId: row.loadId, step });\n  // 1. Picked up today, customer not told yet\n  if (row.pickupDate === today && !row.deliveryDate && !marked(row, 'pickup')) {\n    if (!to) { say('Picked up, but no email for this customer. Add one to the Customers tab.'); continue; }\n    const at = hm(row.pickupTime) ?? hm(nowHm), e = etas[row.loadId];\n    const eta = e && e.minutes ? fmtHm(roundUp15(at + e.minutes)) : null;\n    const text = `${hello(c)}\\n\\n${ref[0].toUpperCase() + ref.slice(1)} was picked up${row.pickupTime ? ` at ${row.pickupTime}` : ''} in ${row.origin} and is on the way to ${row.destination}.${eta ? `\\nEstimated arrival: around ${eta}.` : ''}\\n\\nI'll email again when it's delivered, with the signed POD.\\n\\n${sig}`;\n    send(`${row.loadId}:pickup`, { purpose: 'picked up', conv: `load:${row.loadId}`, marks: [mark('pickup')],\n      email: { to, toName: c.contact || '', subject: `Picked up: load ${row.loadId}, ${city(row.origin)} to ${city(row.destination)}`, html: html(text), text, attachments: [], threadId: null, inReplyTo: null, refs: null } });\n    say(`Picked up today. Update sent to ${to}${eta ? `, ETA ${eta}` : ''}.`); continue;\n  }\n  // 2. Delivered today or yesterday with a clean POD, customer not told yet\n  if (row.deliveryDate && diff(today, row.deliveryDate) <= 1 && row.podReceived === 'Y' && !marked(row, 'delivered')) {\n    if (row.podException === 'Y') { say('Delivered with an exception on the POD. No automatic update, the owner handles this one.'); }\n    else if (!to) say('Delivered, but no email for this customer.');\n    else {\n      const text = `${hello(c)}\\n\\n${ref[0].toUpperCase() + ref.slice(1)} was delivered in ${row.destination}${row.deliveryDate === today ? ' today' : ' yesterday'}${row.deliveredAt ? ` at ${row.deliveredAt}` : ''}${row.receivedBy ? `, signed for by ${row.receivedBy}` : ''}.\\n\\nThe signed POD is attached.\\n\\n${sig}`;\n      send(`${row.loadId}:delivered`, { purpose: 'delivered', conv: `load:${row.loadId}`, marks: [mark('delivered')], attach: { loadId: row.loadId },\n        email: { to, toName: c.contact || '', subject: `Delivered: load ${row.loadId}, signed POD attached`, html: html(text), text, attachments: (row.files || []).map(f => ({ ...f })), threadId: null, inReplyTo: null, refs: null } });\n      say(`Delivered. Update sent to ${to} with the signed POD.`);\n    }\n  }\n  // 3. Day after delivery: thank-you and an easy way to book again (direct customers, clean deliveries, daytime only)\n  const since = row.deliveryDate ? diff(today, row.deliveryDate) : null;\n  if (!broker && since !== null && since >= 1 && since <= 3 && row.podException !== 'Y' && !marked(row, 'thanks')) {\n    if (hour < cfg.sendFrom || hour >= cfg.sendUntil) { say('Thank-you due, waiting for working hours.'); continue; }\n    const tt = c.updatesEmail || c.email;\n    if (!tt) { say('Thank-you due, but no email for this customer.'); continue; }\n    const text = `${hello(c)}\\n\\nThanks for the load to ${city(row.destination)} on ${md(row.deliveryDate)}. Glad it went smoothly.\\n\\nIf you've got anything else coming up, just reply with the pickup, drop-off and date and I'll send a price straight back.\\n\\n${sig}`;\n    send(`${row.loadId}:thanks`, { purpose: 'thank-you and rebook', conv: `thanks:${row.loadId}`, marks: [mark('thanks')],\n      email: { to: tt, toName: c.contact || '', subject: `Thanks from ${cfg.business.shortName}`, html: html(text), text, attachments: [], threadId: null, inReplyTo: null, refs: null } });\n    say(`Delivered ${md(row.deliveryDate)}. Thank-you sent to ${tt}.`); continue;\n  }\n  if (row.deliveryDate && since > 3 && since <= 30 && !marked(row, 'delivered') && !marked(row, 'thanks')) say(`Delivered ${md(row.deliveryDate)}, too long ago for an update. Left alone.`);\n}\n\n// 4. Quiet customers: one check-in per quiet spell, at check-in hour\nconst overdue = row => row.invoiceNo && !row.paidDate && row.invoiceDate && diff(today, addDays(row.invoiceDate, Number(row.terms) || 30)) > 0;\nconst people = {};\nfor (const row of T.loads) { const k = (row.customer || '').toLowerCase(); if (!k) continue;\n  const p = (people[k] = people[k] || { name: row.customer, last: '', lastRow: null, broker: false, overdue: false, open: false });\n  const d = row.pickupDate || row.invoiceDate || ''; if (d > p.last) { p.last = d; p.lastRow = row; }\n  if (/broker/i.test(row.type)) p.broker = true; if (overdue(row)) p.overdue = true; if (!row.deliveryDate) p.open = true; }\nconst checkins = [];\nfor (const [k, p] of Object.entries(people)) {\n  const c = T.customers[k] || {}, quiet = p.last ? diff(today, p.last) : 0;\n  if (quiet < cfg.quietDays) continue;\n  const say = result => checkins.push({ customer: p.name, lastLoad: p.last, quietDays: quiet, result });\n  if (p.broker) { say('Broker. No check-ins to brokers.'); continue; }\n  if (p.overdue) { say('Has an overdue invoice. No check-in until it is paid.'); continue; }\n  if (p.open) { say('Has a load in progress.'); continue; }\n  if (c.lastCheckin && c.lastCheckin >= p.last) { say(`Already checked in on ${md(c.lastCheckin)}. Waiting for them to book again.`); continue; }\n  if (hour !== cfg.checkinHour && !cfg.demo) continue;\n  const ct = c.updatesEmail || c.email;\n  if (!ct) { say('Quiet, but no email for this customer.'); continue; }\n  const r = p.lastRow;\n  const text = `${hello(c)}\\n\\nIt's been a few weeks since your last load with us (${city(r.origin)} to ${city(r.destination)}, ${md(p.last)}). Anything coming up this week?\\n\\nJust reply with the pickup, drop-off and date and I'll send a price straight back.\\n\\n${sig}`;\n  send(`checkin:${k}:${p.last}`, { purpose: 'quiet-customer check-in', conv: `checkin:${k}`, checkin: { customer: p.name, rowNumber: c.rowNumber },\n    email: { to: ct, toName: c.contact || '', subject: 'Anything coming up this week?', html: html(text), text, attachments: [], threadId: null, inReplyTo: null, refs: null } });\n  say(`Quiet for ${quiet} days. Check-in sent to ${ct}.`);\n}\nreturn [{ json: { type: 'plan', today, checked, checkins } }, ...actions.map(a => ({ json: a }))];"
+      },
+      "id": "e0fe396f-4be1-47d0-a88e-4126df7a7deb",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2160,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d4eed76c-7144-4a83-9630-7969ae7598f0",
+              "leftValue": "={{ $('Config').first().json.demo && !$('Config').first().json.demoInbox }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "15731ca9-9b61-4238-831a-4dd8a83eb5d0",
+      "name": "Simulate Sends?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1936,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: a }) => ({ json: a.type === 'plan' ? a : { ...a, result: { status: 'sent', simulated: true } } }));"
+      },
+      "id": "7ddf2422-06f9-4540-b369-e0a5eac1d498",
+      "name": "Outbox (Simulated)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1728,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "c4c4ae51-489d-450f-9f8b-03d40b33642f",
+              "leftValue": "={{ $json.type === 'email' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0aa6e50a-adfd-4397-adc7-97d808a3b42b",
+      "name": "Is Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1728,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "9e78a01a-616c-40c4-a8b0-1aab60d8093b",
+              "leftValue": "={{ !$('Config').first().json.demo && !!$json.attach }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fa89fccf-0dc2-4cff-8598-83e58411b0d2",
+      "name": "Needs Files?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1504,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=name contains '{{ $json.attach.loadId }}_POD_' and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name,mimeType)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e60eaa3a-31e2-4242-80dc-bbcdc2733ccd",
+      "name": "Drive: Find POD",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1280,
+        608
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\n$input.all().forEach((it, i) => { const a = $('Needs Files?').all(0)[i].json;\n  (it.json.files || []).filter(f => f.name.includes('_POD_')).slice(0, 2).forEach(f => out.push({ json: { key: a.key, fileId: f.id, name: f.name, mimeType: f.mimeType } })); });\nreturn out.length ? out : [{ json: { key: '', fileId: 'none', name: '', mimeType: '' } }];"
+      },
+      "id": "0d003eff-3037-4a9f-886f-4cfcd5c81227",
+      "name": "Plan Downloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1056,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.fileId }}?alt=media",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "9a3c295c-3550-4cb7-829d-e81b648f2d7c",
+      "name": "Drive: Download File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -848,
+        608
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all(), out = [];\nfor (let i = 0; i < items.length; i++) {\n  const meta = $('Plan Downloads').all()[i].json;\n  if (!meta.key || !items[i].binary || !items[i].binary.data) continue;\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'data');\n  out.push({ json: { key: meta.key, filename: meta.name, mimeType: meta.mimeType, base64: buf.toString('base64') } });\n}\nreturn out.length ? out : [{ json: { none: true } }];"
+      },
+      "id": "ef0fd525-e9be-436c-b701-d03dc0dbcf5f",
+      "name": "Files To Base64",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -624,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Put the POD on its delivered email. If it isn't in Drive yet, the update still goes, without it.\nconst files = $input.all().map(i => i.json).filter(f => f.key);\nreturn $('Needs Files?').all(0).map(({ json: a }) => { const mine = files.filter(f => f.key === a.key).map(({ key, ...f }) => f);\n  const text = mine.length ? a.email.text : a.email.text.replace('The signed POD is attached.', 'The signed POD will follow with the invoice.');\n  return { json: { ...a, email: { ...a.email, text, html: mine.length ? a.email.html : a.email.html.replace('The signed POD is attached.', 'The signed POD will follow with the invoice.'), attachments: mine } } }; });"
+      },
+      "id": "bc6fef31-156e-428a-bc1a-7985ab67b8c1",
+      "name": "Attach Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        608
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "2a1b4df0-c1db-413f-961c-3b123dabca56",
+      "name": "Merge Emails",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -176,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "6dd5dae9-c607-4a2e-b44b-7cf656a54aa5",
+      "name": "Send One At A Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        48,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Demo: every email goes to demoInbox instead, with a banner saying who it was for. Live: straight through.\nconst a = $json, cfg = $('Config').first().json;\nif (!cfg.demo || !cfg.demoInbox) return { json: a };\nconst store = $getWorkflowStaticData('global'), runId = $execution.id;\nif (store.demoRun !== runId) { store.demoRun = runId; store.demoThreads = {}; }\nconst t = store.demoThreads[a.conv];\nconst base = t ? t.base : `[Demo] ${a.email.subject}`;\nconst banner = `<div style=\"background:#FBF4E8;border-left:4px solid #E8A33D;padding:8px 12px;margin:0 0 14px;font-family:Arial,sans-serif;font-size:12px;color:#6b7280\">DEMO: in a live run this goes to <b>${a.email.to}</b> (${a.purpose})${a.email.attachments.length ? `. Attached: ${a.email.attachments.map(x => x.filename).join(', ')}` : ''}</div>`;\nreturn { json: { ...a, realTo: a.email.to, threadBase: base, email: { ...a.email, to: cfg.demoInbox, toName: '',\n  subject: t ? `Re: ${base}` : base, threadId: t ? t.threadId : null, inReplyTo: t ? t.msgId : null, refs: t ? t.refs : null, html: banner + a.email.html } } };"
+      },
+      "id": "fd11cf97-132e-4ca0-9419-0323117ab594",
+      "name": "Thread It",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const e = $json.email;\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst wrap = s => s.replace(/(.{76})/g, '$1\\r\\n');\nconst to = e.toName ? `\"${e.toName.replace(/\"/g, '')}\" <${e.to}>` : `<${e.to}>`;\nconst head = [`To: ${enc(to)}`, `Subject: ${enc(e.subject)}`, e.inReplyTo ? `In-Reply-To: ${e.inReplyTo}` : null, e.refs ? `References: ${e.refs}` : null,\n  'X-Care-Bot: 1', 'MIME-Version: 1.0'].filter(Boolean);\nlet mime;\nif (!e.attachments.length) mime = [...head, 'Content-Type: text/html; charset=UTF-8', '', e.html].join('\\r\\n');\nelse { const B = `care_bot_${$json.key.replace(/[^A-Za-z0-9]/g, '')}`;\n  mime = [...head, `Content-Type: multipart/mixed; boundary=\"${B}\"`, '', `--${B}`, 'Content-Type: text/html; charset=UTF-8', '', e.html,\n    ...e.attachments.flatMap(f => [`--${B}`, `Content-Type: ${f.mimeType}; name=\"${f.filename}\"`, `Content-Disposition: attachment; filename=\"${f.filename}\"`,\n      'Content-Transfer-Encoding: base64', '', wrap(f.base64)]), `--${B}--`, ''].join('\\r\\n'); }\nconst raw = Buffer.from(mime).toString('base64url');\nreturn { json: { ...$json, raw, body: e.threadId ? { raw, threadId: e.threadId } : { raw } } };"
+      },
+      "id": "40143638-cf56-4deb-88dc-05446da6c476",
+      "name": "Build MIME",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "2556247c-adb0-4e9f-bf32-936f88b51749",
+      "name": "Gmail: Send",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        704,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}?format=metadata&metadataHeaders=Message-ID",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "fcd5967f-b580-4732-9549-03dbbbc9be14",
+      "name": "Gmail: Get Message-ID",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const a = $('Build MIME').item.json, sent = $('Gmail: Send').item.json, failed = !!sent.error;\nif (!failed && a.threadBase) {\n  const store = $getWorkflowStaticData('global');\n  const msgId = (($json.payload?.headers || []).find(h => h.name.toLowerCase() === 'message-id') || {}).value;\n  const prev = (store.demoThreads || {})[a.conv];\n  if (msgId) (store.demoThreads = store.demoThreads || {})[a.conv] = { threadId: sent.threadId, msgId, refs: [prev && prev.refs, msgId].filter(Boolean).join(' '), base: a.threadBase };\n}\nconst { raw, body, ...rest } = a;\nreturn { json: { ...rest, email: { ...a.email, html: '', attachments: a.email.attachments.map(f => ({ filename: f.filename, mimeType: f.mimeType })) },\n  result: { status: failed ? 'failed' : 'sent', id: sent.id || '', error: failed ? String(sent.error.message || sent.error) : '' } } };"
+      },
+      "id": "26755679-1715-4b1f-880e-b63f979e3029",
+      "name": "Remember Thread",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        624
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "46b226f1-d00e-4088-a276-1635d17b377e",
+      "name": "Merge Out",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1360,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Updates that went out are written into the tracker: [U:step date] in Notes, and Last check-in on the Customers tab.\n// So nothing is ever sent twice, even if this workflow is re-imported.\nconst cfg = $('Config').first().json, store = $getWorkflowStaticData('global');\nconst items = $input.all().map(i => i.json), plan = items.find(i => i.type === 'plan');\nconst acts = items.filter(i => i.type && i.type !== 'plan');\nconst ok = acts.filter(a => a.result?.status === 'sent'), failed = acts.filter(a => a.result?.status === 'failed');\nif (!cfg.demo) store.sentKeys = [...new Set([...(store.sentKeys || []), ...ok.map(a => a.key)])].slice(-5000);\nconst T = $('Tracker').first().json, byRow = {};\nok.flatMap(a => a.marks || []).forEach(m => { const r = (byRow[m.rowNumber] = byRow[m.rowNumber] || { notes: m.notes, add: [] }); r.add.push(`[U:${m.step} ${plan.today}]`); });\nconst updates = [];\nif (T.cols.notes) Object.entries(byRow).forEach(([row, r]) => updates.push({ range: `'${cfg.sheet.loadsTab}'!${T.cols.notes}${row}`, values: [[[r.notes, ...r.add].filter(Boolean).join(' ')]] }));\nif (T.customerCols.lastCheckin) ok.filter(a => a.checkin && a.checkin.rowNumber).forEach(a => updates.push({ range: `'${cfg.sheet.customersTab}'!${T.customerCols.lastCheckin}${a.checkin.rowNumber}`, values: [[plan.today]] }));\nreturn [{ json: { mode: cfg.demo ? 'demo' : 'live', today: plan.today, sent: ok.length, failed: failed.map(a => `${a.key}: ${a.result.error}`),\n  checked: plan.checked, checkins: plan.checkins, updates } }];"
+      },
+      "id": "8175800b-52b5-4b8e-8a36-a1e94f5b89ea",
+      "name": "Commit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1584,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $input.first().json, acts = $('Decide').all().map(i => i.json).filter(a => a.type !== 'plan');\nreturn [...c.checked.map(x => ({ json: { section: '1. Loads', load: x.loadId, customer: x.customer, what_happened: x.result } })),\n  ...c.checkins.map(x => ({ json: { section: '2. Quiet customers', customer: x.customer, last_load: x.lastLoad, quiet_days: x.quietDays, what_happened: x.result } })),\n  ...acts.map(a => ({ json: { section: '3. Out', to: a.email.to, why: a.purpose, subject: a.email.subject } })),\n  ...c.updates.map(u => ({ json: { section: '4. Tracker', cell: u.range, value: u.values[0][0] } }))];"
+      },
+      "id": "bef608fe-6756-4dbe-ae8c-efe333e19e95",
+      "name": "Run Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "7b0b1efc-af42-4fc7-9804-47a30277c575",
+              "leftValue": "={{ $json.mode === 'live' && $json.updates.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "de7ae8d7-724c-409f-928e-22790bf38dd9",
+      "name": "Write Tracker?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config').first().json.sheet.id }}/values:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ valueInputOption: 'USER_ENTERED', data: $json.updates }) }}",
+        "options": {}
+      },
+      "id": "e0fe71ad-8f41-437d-bad9-294fa6327fb2",
+      "name": "Sheets: Record Updates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2032,
+        784
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d86fda0f-4e1e-4e00-afbd-a59cc7b8c80c",
+              "leftValue": "={{ ($json.mode === 'demo' && $('Config').first().json.report.onDemo) || ($json.mode === 'live' && $('Config').first().json.report.onLive && $json.sent > 0) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7163b5e0-8298-4785-ab35-ccf13f7a425b",
+      "name": "Send Report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json, c = $input.first().json, acts = $('Decide').all().map(i => i.json).filter(a => a.type !== 'plan');\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst td = 'style=\"padding:6px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:13px\"', th = 'style=\"padding:6px 10px;background:#14213D;color:#fff;text-align:left;font-size:12px\"';\nconst table = (h, rows) => rows.length ? `<table style=\"border-collapse:collapse;width:100%;margin:8px 0 20px\"><tr>${h.map(x => `<th ${th}>${x}</th>`).join('')}</tr>` + rows.map(r => `<tr>${r.map(v => `<td ${td}>${esc(v)}</td>`).join('')}</tr>`).join('') + '</table>' : '<p>None this run.</p>';\nconst subject = `${c.mode === 'demo' ? '[Demo] ' : ''}Customer care bot: ${acts.length} update${acts.length === 1 ? '' : 's'} sent`;\nconst html = `<div style=\"font-family:Arial,sans-serif;color:#1f2937;max-width:900px\"><h2 style=\"color:#14213D;margin:0 0 4px\">Customer care bot run report</h2>`\n  + `<p style=\"color:#6b7280;margin:0 0 16px\">${c.mode === 'demo' ? `Demo run, \"now\" is noon on ${c.today}. ${cfg.demoInbox ? `Every email went to ${esc(cfg.demoInbox)} instead. The tracker was not touched.` : 'Nothing was sent except this report.'}` : `Live run, ${c.today}.`}</p>`\n  + (c.failed.length ? `<p style=\"color:#B42318\"><b>Failed, will retry:</b> ${esc(c.failed.join('; '))}</p>` : '')\n  + `<h3 style=\"color:#14213D\">1. Loads</h3>` + table(['Load', 'Customer', 'What happened'], c.checked.map(x => [x.loadId, x.customer, x.result]))\n  + `<h3 style=\"color:#14213D\">2. Quiet customers</h3>` + table(['Customer', 'Last load', 'Days quiet', 'What happened'], c.checkins.map(x => [x.customer, x.lastLoad, x.quietDays, x.result]))\n  + `<h3 style=\"color:#14213D\">3. Emails sent</h3>` + table(['To', 'Why', 'Subject'], acts.map(a => [a.email.to, a.purpose, a.email.subject]))\n  + `<h3 style=\"color:#14213D\">4. Tracker ${c.mode === 'demo' ? 'changes that would be written' : 'changes written'}</h3>` + table(['Cell', 'New value'], c.updates.map(u => [u.range, u.values[0][0]])) + '</div>';\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst mime = [`To: <${cfg.report.to}>`, `Subject: ${enc(subject)}`, 'X-Care-Bot: 1', 'MIME-Version: 1.0', 'Content-Type: text/html; charset=UTF-8', '', html].join('\\r\\n');\nreturn [{ json: { subject, raw: Buffer.from(mime).toString('base64url') } }];"
+      },
+      "id": "f81504d6-76f3-438d-8b4c-6d82756b63c8",
+      "name": "Build Report Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2032,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {}
+      },
+      "id": "bb118c73-4266-4bc4-bde6-ac289fb8ee2f",
+      "name": "Gmail: Send Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        608
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Automation 4: Customer updates and rebooking\n\nEvery 15 minutes it compares the tracker with what customers have been told.\n\n- **Picked up today** → update with an ETA\n- **Delivered** → update with the signed POD\n- **Day after** → thank-you, \"reply with your next pickup\"\n- **Quiet 30 days** → one check-in\n\n**Run Demo** = noon Thu 10/22. Every email lands in **demoInbox**, plus a run report.",
+        "height": 360,
+        "width": 560,
+        "color": 4
+      },
+      "id": "f249ff7b-c46c-4fed-ae1a-c00bb056715a",
+      "name": "Note bd40b9",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4848,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ETA\n\nDrive time from Google Maps, added to the pickup time and rounded up to the next 15 minutes. If Maps fails, the update goes without an ETA.",
+        "height": 200,
+        "width": 420,
+        "color": 5
+      },
+      "id": "be89d4be-639b-4477-95a7-5dfaecd80545",
+      "name": "Note 6d4443",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3104,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Leaves alone\n\n- POD with an exception (short, damaged): no delivered update, no thank-you. The owner handles it.\n- Brokers: get pickup and delivery updates, never thank-yous or check-ins\n- Anyone with an overdue invoice: no check-in\n- Old deliveries: nothing when it's first switched on",
+        "height": 280,
+        "width": 460,
+        "color": 3
+      },
+      "id": "b7c22e49-6e50-47fd-b5a1-d27842ebf979",
+      "name": "Note cad701",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2208,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Replies go to Automation 1\n\nThank-yous and check-ins say \"reply with your next pickup\". Automation 1 watches the same inbox, so a reply becomes a quote request and gets priced.\n\n## Built for failure\nWhat was sent is written into the tracker (`[U:delivered 2026-10-22]` in Notes, Last check-in on Customers), so nothing is sent twice, even after a re-import.",
+        "height": 340,
+        "width": 520,
+        "color": 6
+      },
+      "id": "8f621c41-a862-487b-ad68-7984731c5b83",
+      "name": "Note cbf04b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Going live\n\n1. Config: Sheet ID\n2. Customers tab: add **Contact**, **Updates email** (optional) and **Last check-in** columns\n3. Optional Loads columns: Pickup time, Delivered at, Received by\n4. Credentials: Gmail, Sheets, Drive, a Google Maps key (Query Auth, name `key`)\n5. Activate",
+        "height": 300,
+        "width": 480,
+        "color": 7
+      },
+      "id": "4683836a-5d1f-4fb1-9ce0-4aa693273b87",
+      "name": "Note 69e81f",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        48
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 Min (Live)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Demo Tracker?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Tracker?": {
+      "main": [
+        [
+          {
+            "node": "Sample Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets: Read Loads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: Read Loads": {
+      "main": [
+        [
+          {
+            "node": "Sheets: Read Customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: Read Customers": {
+      "main": [
+        [
+          {
+            "node": "Read Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Tracker": {
+      "main": [
+        [
+          {
+            "node": "Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tracker": {
+      "main": [
+        [
+          {
+            "node": "Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tracker": {
+      "main": [
+        [
+          {
+            "node": "Pickups Needing ETA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pickups Needing ETA": {
+      "main": [
+        [
+          {
+            "node": "Demo Maps?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Maps?": {
+      "main": [
+        [
+          {
+            "node": "Maps (Simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Maps: Drive Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Maps: Drive Time": {
+      "main": [
+        [
+          {
+            "node": "Read Drive Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Maps (Simulated)": {
+      "main": [
+        [
+          {
+            "node": "ETAs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Drive Time": {
+      "main": [
+        [
+          {
+            "node": "ETAs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ETAs": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Simulate Sends?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate Sends?": {
+      "main": [
+        [
+          {
+            "node": "Outbox (Simulated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Email?": {
+      "main": [
+        [
+          {
+            "node": "Needs Files?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Out",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Needs Files?": {
+      "main": [
+        [
+          {
+            "node": "Drive: Find POD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Emails",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Drive: Find POD": {
+      "main": [
+        [
+          {
+            "node": "Plan Downloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Downloads": {
+      "main": [
+        [
+          {
+            "node": "Drive: Download File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drive: Download File": {
+      "main": [
+        [
+          {
+            "node": "Files To Base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files To Base64": {
+      "main": [
+        [
+          {
+            "node": "Attach Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Files": {
+      "main": [
+        [
+          {
+            "node": "Merge Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Emails": {
+      "main": [
+        [
+          {
+            "node": "Send One At A Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send One At A Time": {
+      "main": [
+        [
+          {
+            "node": "Merge Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Thread It",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thread It": {
+      "main": [
+        [
+          {
+            "node": "Build MIME",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build MIME": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Send": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Message-ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Message-ID": {
+      "main": [
+        [
+          {
+            "node": "Remember Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember Thread": {
+      "main": [
+        [
+          {
+            "node": "Send One At A Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outbox (Simulated)": {
+      "main": [
+        [
+          {
+            "node": "Commit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Out": {
+      "main": [
+        [
+          {
+            "node": "Commit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit": {
+      "main": [
+        [
+          {
+            "node": "Run Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Write Tracker?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Tracker?": {
+      "main": [
+        [
+          {
+            "node": "Sheets: Record Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Report?": {
+      "main": [
+        [
+          {
+            "node": "Build Report Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report Email": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "f2d0bd8c-595a-4bbb-a2ff-8ec5dc0696cd",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "13XY60tktqLOR90u",
+  "tags": []
+}

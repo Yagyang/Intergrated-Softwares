@@ -1,0 +1,1811 @@
+{
+  "name": "Automation 1: Quote Request Capture (Demo + Live)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "98b58d45-7555-42ed-bc68-dee980d3008a",
+      "name": "Every Minute (Live)1",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        2560,
+        8464
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything that changes per business lives here.\n// Run Demo -> sample emails, nothing sent. Every Minute (Live) -> real Gmail.\nlet demo;\ntry { demo = $('Run Demo').isExecuted; } catch (e) { demo = false; }\n\nreturn [{ json: {\n  demo,\n  now: demo ? '2026-09-30T14:10:00Z' : new Date().toISOString(),   // fixed clock for the demo\n  business: { name: 'Peach State Express', email: 'you@gmail.com',   // the inbox customers email\n              signature: 'Dee Okafor\\nPeach State Express\\n(470) 555-0142' },\n  owner: { name: 'Dee', email: 'owner@example.com' },  // where approval emails go. Can be the same as business.email.\n  pricing: { perMile: 2.10, minimum: 250, sameDay: 75, driverAssist: 50, afterHours: 100 },\n  numbering: { quotePrefix: 'Q-2026-', nextQuote: 388, loadPrefix: 'PSE-', nextLoad: 1041 },\n  followUpHours: 24,          // nudge the customer once if they haven't answered a quote\n  ownerReminderHours: 2,      // nudge the owner once if he hasn't approved a quote\n  termsDays: 15,              // payment terms written to the tracker for direct customers\n  lookbackDays: 2,\n  doneLabel: 'quote-bot-done',  // create this label in Gmail. Handled emails get it so they're never read twice.\n  ai: { model: 'gpt-4.1-mini' },\n  sheet: { id: 'PASTE_GOOGLE_SHEET_ID', tab: 'Loads' },\n  demoInbox: 'vulture1875@gmail.com', // Run Demo really sends every email here, labelled with who it was for. '' = keep them simulated.\n  report: { to: 'vulture1875@gmail.com',   // who gets the run report\n            onDemo: true,          // Run Demo emails the report (only the report is really sent)\n            onLive: true },        // live runs email it only when something actually happened\n}}];"
+      },
+      "id": "6386f14f-bbc5-4ba0-8426-3109c99e6784",
+      "name": "Config1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2784,
+        8464
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "456deff9-de07-46e8-8b4c-e64d48cd1aaa",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cdce18b6-7847-4afb-8b45-1a609a4477b1",
+      "name": "Demo?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3008,
+        8464
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ten emails that tell one story. Each hits a different path.\nconst cfg = $('Config1').first().json;\nconst me = cfg.business.email, owner = cfg.owner.email;\nconst t0 = new Date(cfg.now).getTime();\nconst at = minsAgo => new Date(t0 - minsAgo * 6e4).toISOString();\nconst msg = (id, threadId, minsAgo, fromName, fromEmail, subject, text, extra = {}) => ({ json: {\n  id, threadId, receivedAt: at(minsAgo), from: { name: fromName, email: fromEmail }, to: me, subject, text,\n  rfcMessageId: `<${id}@mail.example>`, references: '', headers: {}, labels: ['INBOX'], attachments: [], ...extra,\n}});\n\nreturn [\n  // 1. Complete request from a direct customer\n  msg('m1', 't-lena', 12, 'Lena Brooks', 'lena@peachtreeparts.example', 'Quote needed: Norcross to Charlotte tomorrow',\n    'Hi, need a price for 2 skids (28 cartons), about 1,140 lb. Pickup at our plant, 1450 Industrial Blvd, Norcross GA 30071, tomorrow 10/1 around 10am. Deliver same day to Carolina Medical Supply, Charlotte NC 28273. Their dock needs help unloading.\\n\\nThanks,\\nLena Brooks\\nPeachtree Precision Parts'),\n  // 2. Newsletter\n  msg('m2', 't-news', 11, 'Freight Weekly', 'news@freightweekly.example', 'This week in expedite',\n    'Top stories...', { headers: { 'list-unsubscribe': '<mailto:unsub@freightweekly.example>' } }),\n  // 3. Request with missing size and weight\n  msg('m4', 't-jamal', 10, 'Jamal Hart', 'jamal@hartwelldental.example', 'Van available tomorrow?',\n    'Do you have a van tomorrow from Athens GA to Atlanta? Needs to be there by noon.\\n\\nJamal, Hartwell Dental Lab'),\n  // 4. Owner approves the first quote from his phone\n  msg('m3', 't-owner-388', 9, cfg.owner.name, owner, 'Re: [Q-2026-0388] Approve quote: Norcross, GA to Charlotte, NC, $639.50',\n    'YES\\n\\nOn Wed, Sep 30, 2026 at 2:00 PM Peach State Express <' + me + '> wrote:\\n> [Q-2026-0388] ...'),\n  // 5. Jamal answers the question\n  msg('m5', 't-jamal', 8, 'Jamal Hart', 'jamal@hartwelldental.example', 'Re: Van available tomorrow?',\n    '2 cartons, about 60 lb total. Pickup 9am please.\\n\\nOn Wed, Sep 30 Peach State Express wrote:\\n> Quick question...'),\n  // 6. Owner changes the price on Jamal's quote\n  msg('m6', 't-owner-389', 6, cfg.owner.name, owner, 'Re: [Q-2026-0389] Approve quote: Athens, GA to Atlanta, GA, $250.00',\n    '225\\n\\nOn Wed, Sep 30, 2026 Peach State Express wrote:\\n> [Q-2026-0389] ...'),\n  // 7. Lena books it\n  msg('m7', 't-lena', 5, 'Lena Brooks', 'lena@peachtreeparts.example', 'Re: Quote needed: Norcross to Charlotte tomorrow',\n    'Approved, please book it. PO 7781-A.\\n\\nLena'),\n  // 8. Broker sends a rate confirmation (sample 05)\n  msg('m8', 't-ridgeline', 4, 'Kayla Simmons', 'kayla@ridgelinefreight.example', 'Rate Confirmation - Load RFB-558213',\n    'Please sign and return the attached rate con for load RFB-558213. Thanks, Kayla',\n    { attachments: [{ filename: '05_Rate_Confirmation_RFB-558213.pdf', mimeType: 'application/pdf', attachmentId: 'att-05' }] }),\n  // 9. A customer turns down an older quote\n  msg('m10', 't-bluesky', 3, 'Rosa Diaz', 'rosa@blueskylabs.example', 'Re: Courier to Marietta',\n    'Thanks, but that is a bit high for us this time. We will pass.'),\n  // 10. Gmail hands over message 1 again (it happens): must be skipped\n  msg('m1', 't-lena', 12, 'Lena Brooks', 'lena@peachtreeparts.example', 'Quote needed: Norcross to Charlotte tomorrow', 'duplicate copy'),\n];"
+      },
+      "id": "a95b0866-43f4-4659-aaca-6cd9f37e8066",
+      "name": "Sample Inbox1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5024,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=newer_than:{{ $('Config1').first().json.lookbackDays }}d -label:{{ $('Config1').first().json.doneLabel }} -in:spam -in:trash -category:promotions -category:social -category:forums"
+            },
+            {
+              "name": "maxResults",
+              "value": "50"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bccc2ca8-36f6-49d7-af92-296ce126f611",
+      "name": "Gmail: Find New Mail1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3232,
+        8688
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per new message, or one 'none' item so the follow-up timers still run.\nconst ids = $input.all().flatMap(i => (i.json.messages || []).map(m => m.id));\nreturn ids.length ? ids.map(id => ({ json: { id } })) : [{ json: { none: true } }];"
+      },
+      "id": "b7997686-9b40-4535-8d6f-df5edf0c3420",
+      "name": "List IDs1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        8688
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "2db90465-7dc0-4761-a0e2-ad51aff8ede4",
+              "leftValue": "={{ !$json.none }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "393bb523-5d43-436f-b397-c8422b644d04",
+      "name": "New Mail?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3680,
+        8688
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}?format=full",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "a0d2c0d3-dfb1-43f8-b9bf-ac852c61da2d",
+      "name": "Gmail: Get Message1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3904,
+        8752
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gmail message (format=full) -> the shape the rest of the workflow expects.\nconst header = (m, n) => (m.payload?.headers || []).find(h => h.name.toLowerCase() === n.toLowerCase())?.value || '';\nconst addr = s => { const x = /^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*$/.exec(s || ''); return x\n  ? { name: x[1].trim(), email: x[2].trim().toLowerCase() } : { name: '', email: (s || '').trim().toLowerCase() }; };\nconst b64 = d => Buffer.from((d || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');\nconst walk = (p, out) => { if (!p) return out; (out.parts = out.parts || []).push(p); (p.parts || []).forEach(c => walk(c, out)); return out; };\nconst stripHtml = h => h.replace(/<br\\s*\\/?>/gi, '\\n').replace(/<\\/p>/gi, '\\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\n\nreturn $input.all().filter(i => i.json.payload).map(({ json: m }) => {\n  const parts = walk(m.payload, {}).parts;\n  const plain = parts.find(p => p.mimeType === 'text/plain' && p.body?.data);\n  const html = parts.find(p => p.mimeType === 'text/html' && p.body?.data);\n  const text = plain ? b64(plain.body.data) : html ? stripHtml(b64(html.body.data)) : (m.snippet || '');\n  return { json: {\n    id: m.id, threadId: m.threadId, receivedAt: new Date(Number(m.internalDate)).toISOString(),\n    from: addr(header(m, 'From')), to: header(m, 'To'), subject: header(m, 'Subject'), text,\n    rfcMessageId: header(m, 'Message-ID'), references: header(m, 'References'),\n    headers: Object.fromEntries((m.payload?.headers || []).map(h => [h.name.toLowerCase(), h.value])),\n    labels: m.labelIds || [],\n    attachments: parts.filter(p => p.filename && p.body?.attachmentId)\n      .map(p => ({ filename: p.filename, mimeType: p.mimeType, attachmentId: p.body.attachmentId })),\n  }};\n});"
+      },
+      "id": "cce09149-f6ee-4968-a009-14e5826eff91",
+      "name": "Parse Messages1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4128,
+        8752
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "86380689-0a4e-4dd4-8c4f-78d874687080",
+              "leftValue": "={{ ($json.attachments || []).some(a => /pdf/i.test(a.mimeType)) && /(rate con|rate confirmation|load confirmation|carrier confirmation)/i.test($json.subject + ' ' + ($json.attachments || []).map(a => a.filename).join(' ')) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5e8654ed-9ebb-4dc3-bdad-269f49dac64f",
+      "name": "Rate Con PDF?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4352,
+        8752
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}/attachments/{{ $json.attachments.find(a => /pdf/i.test(a.mimeType)).attachmentId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "573b4298-8504-4588-9a3b-633b5389c964",
+      "name": "Gmail: Get PDF1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4576,
+        8688
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Keep the PDF so the AI can read the rate con.\nconst src = $('Rate Con PDF?1').item.json;\nconst data = ($json.data || '').replace(/-/g, '+').replace(/_/g, '/');\nreturn { json: { ...src, pdfBase64: data, pdfError: $json.error ? String($json.error.message || $json.error) : '' } };"
+      },
+      "id": "65591eed-2c6c-4a4a-9c0d-3d42c648dc89",
+      "name": "Attach PDF1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        8688
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "2521730d-cf23-4f56-938f-2e6605ec56df",
+      "name": "Merge Mail1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        5024,
+        8752
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cheap rules first. Only real customer and broker emails go to the AI.\nconst cfg = $('Config1').first().json;\nconst owner = cfg.owner.email.toLowerCase(), me = cfg.business.email.toLowerCase();\nconst automated = /(^|[.\\-_])(no-?reply|donotreply|do-not-reply|notifications?|mailer-daemon|postmaster|newsletter|news|alerts?)@/i;\nconst rateCon = /(rate con|rate confirmation|load confirmation|carrier confirmation)/i;\n\nreturn $input.all().map(({ json: m }) => {\n  let kind = 'message', reason = '';\n  const files = (m.attachments || []).map(a => a.filename).join(' ');\n  if (m.headers['x-quote-bot']) { kind = 'ignore'; reason = 'Sent by this workflow'; }\n  else if (m.from.email === owner && /\\[Q-\\d{4}-\\d{4}\\]/.test(m.subject)) { kind = 'owner_reply'; }\n  else if (m.from.email === me) { kind = 'ignore'; reason = 'Your own email'; }\n  else if (m.headers['list-unsubscribe'] || /bulk|list/i.test(m.headers['precedence'] || '') || automated.test(m.from.email)) {\n    kind = 'ignore'; reason = 'Newsletter or automated sender'; }\n  else if ((m.attachments || []).some(a => /pdf/i.test(a.mimeType)) && rateCon.test(`${m.subject} ${files}`)) { kind = 'rate_con'; }\n  return { json: { ...m, kind, reason, needsAI: kind === 'message' || kind === 'rate_con' } };\n});"
+      },
+      "id": "91fdc493-f223-4cef-b617-6da6000776c9",
+      "name": "Classify1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5248,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d0e047f8-cb84-4676-b1c0-a766257e4721",
+              "leftValue": "={{ $json.needsAI }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "55f69234-1e22-4880-91be-66fb4ef1ea87",
+      "name": "Needs AI?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        5472,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// One AI call per email. It returns JSON only, never free text.\nconst cfg = $('Config1').first().json;\nconst m = $json;\nconst clean = t => (t || '').split(/\\n(On .+wrote:|-----Original Message-----|From: )/)[0].split('\\n').filter(l => !l.startsWith('>')).join('\\n').slice(0, 6000);\n\nconst messageSchema = `Return JSON with exactly these keys (null when not stated, never guess):\n{\"intent\": \"quote_request\" | \"info_answer\" | \"accept\" | \"decline\" | \"question\" | \"other\",\n \"contact_name\": string|null, \"company\": string|null,\n \"pickup\": {\"address\": string|null, \"city\": string|null, \"state\": string|null, \"zip\": string|null},\n \"dropoff\": {\"company\": string|null, \"address\": string|null, \"city\": string|null, \"state\": string|null, \"zip\": string|null},\n \"pickup_date\": \"YYYY-MM-DD\"|null, \"pickup_time\": \"HH:MM\"|null, \"deliver_by\": \"HH:MM\"|null,\n \"pieces\": {\"count\": number|null, \"type\": string|null}, \"weight_lb\": number|null,\n \"same_day\": boolean|null, \"driver_assist\": boolean|null, \"after_hours\": boolean|null,\n \"po_number\": string|null, \"notes\": string|null}\nintent: quote_request = asking for a price for a new shipment. info_answer = answering a question about a shipment.\naccept = agreeing to a quote or asking to book. decline = turning a quote down. question = anything else they ask.\nDates: today is ${cfg.now.slice(0, 10)}. Turn \"tomorrow\" into a date.`;\n\nconst rateConSchema = `This PDF is a freight broker's rate confirmation. Return JSON with exactly these keys (null when missing):\n{\"broker_name\": string, \"broker_mc\": string|null, \"load_number\": string,\n \"pickup\": {\"name\": string, \"address\": string, \"city\": string, \"state\": string, \"zip\": string, \"date\": \"YYYY-MM-DD\", \"window\": string, \"ref\": string|null},\n \"delivery\": {\"name\": string, \"address\": string, \"city\": string, \"state\": string, \"zip\": string, \"date\": \"YYYY-MM-DD\", \"appointment\": string},\n \"commodity\": string, \"pieces\": string|null, \"weight_lb\": number|null, \"rate_total\": number, \"fuel\": string|null, \"miles\": number|null,\n \"detention\": {\"free_hours\": number|null, \"rate_per_hour\": number|null, \"increment_minutes\": number|null, \"cap_per_stop\": number|null},\n \"payment_terms_days\": number|null, \"quick_pay\": string|null, \"billing_email\": string|null}`;\n\nconst content = m.kind === 'rate_con'\n  ? [{ type: 'text', text: rateConSchema },\n     { type: 'file', file: { filename: (m.attachments[0] || {}).filename || 'rate-con.pdf', file_data: `data:application/pdf;base64,${m.pdfBase64 || ''}` } }]\n  : `${messageSchema}\\n\\nFrom: ${m.from.name} <${m.from.email}>\\nSubject: ${m.subject}\\n\\n${clean(m.text)}`;\n\nreturn { json: { ...m, aiBody: {\n  model: cfg.ai.model, temperature: 0, response_format: { type: 'json_object' },\n  messages: [{ role: 'system', content: 'You read freight emails and documents for a one-van carrier. Reply with JSON only.' },\n             { role: 'user', content }] } } };"
+      },
+      "id": "ab60b490-b358-4054-96b8-ed901df2c73c",
+      "name": "Build AI Request1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5696,
+        8176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "75f114c1-dca3-478a-b72a-d00798811f44",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "819a6864-8187-42b8-a6f5-f73f55d31aca",
+      "name": "Demo AI?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        5920,
+        8176
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Demo stand-in for the AI. Same response shape as OpenAI.\nconst canned = {\n  m1: { intent: 'quote_request', contact_name: 'Lena Brooks', company: 'Peachtree Precision Parts',\n        pickup: { address: '1450 Industrial Blvd', city: 'Norcross', state: 'GA', zip: '30071' },\n        dropoff: { company: 'Carolina Medical Supply', address: null, city: 'Charlotte', state: 'NC', zip: '28273' },\n        pickup_date: '2026-10-01', pickup_time: '10:00', deliver_by: null, pieces: { count: 28, type: 'cartons on 2 skids' },\n        weight_lb: 1140, same_day: true, driver_assist: true, after_hours: false, po_number: null, notes: 'Receiver needs help unloading' },\n  m4: { intent: 'quote_request', contact_name: 'Jamal Hart', company: 'Hartwell Dental Lab',\n        pickup: { address: null, city: 'Athens', state: 'GA', zip: null }, dropoff: { company: null, address: null, city: 'Atlanta', state: 'GA', zip: null },\n        pickup_date: '2026-10-01', pickup_time: null, deliver_by: '12:00', pieces: { count: null, type: null },\n        weight_lb: null, same_day: false, driver_assist: null, after_hours: null, po_number: null, notes: 'Needs to arrive by noon' },\n  m5: { intent: 'info_answer', contact_name: 'Jamal Hart', company: null, pickup: { address: null, city: null, state: null, zip: null },\n        dropoff: { company: null, address: null, city: null, state: null, zip: null }, pickup_date: null, pickup_time: '09:00',\n        deliver_by: null, pieces: { count: 2, type: 'cartons' }, weight_lb: 60, same_day: null, driver_assist: null,\n        after_hours: null, po_number: null, notes: null },\n  m7: { intent: 'accept', po_number: 'PO 7781-A', notes: null },\n  m10: { intent: 'decline', notes: 'Price too high this time' },\n  m8: { broker_name: 'Ridgeline Freight Brokerage LLC', broker_mc: 'MC-000001', load_number: 'RFB-558213',\n        pickup: { name: 'Southern Print Co.', address: '3100 Fulton Industrial Blvd SW', city: 'Atlanta', state: 'GA', zip: '30336', date: '2026-10-02', window: '08:00-10:00', ref: 'SO-22917' },\n        delivery: { name: 'Tri-County Auto Parts', address: '41 Mauldin Rd', city: 'Greenville', state: 'SC', zip: '29605', date: '2026-10-02', appointment: '13:00' },\n        commodity: 'Printed catalogs', pieces: '1 skid, 40 bundles', weight_lb: 860, rate_total: 650, fuel: 'Included', miles: 148,\n        detention: { free_hours: 2, rate_per_hour: 40, increment_minutes: 15, cap_per_stop: 200 },\n        payment_terms_days: 30, quick_pay: '2 days, 3% fee', billing_email: 'billing@ridgelinefreight.example' },\n};\nconst c = canned[$json.id] || { intent: 'other' };\nreturn { json: { choices: [{ message: { content: JSON.stringify(c) } }] } };"
+      },
+      "id": "a0a3310b-c32b-4854-9b05-8b5839ce7759",
+      "name": "AI (Simulated)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6144,
+        8080
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.aiBody) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a76c1419-d967-460e-8eab-5a5013f0a3f4",
+      "name": "OpenAI: Read Email1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6144,
+        8272
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "openAiApi": {
+          "id": "PvKiQ7QkoS3O66Dc",
+          "name": "OpenAI account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Bad or missing AI output never crashes the run. It's flagged and the owner is told.\nconst src = $('Build AI Request1').item.json;\nlet ai = null, aiError = '';\ntry { ai = JSON.parse($json.choices[0].message.content); }\ncatch (e) { aiError = $json.error ? String($json.error.message || $json.error) : 'AI reply was not valid JSON'; }\nconst { aiBody, pdfBase64, ...rest } = src;\nreturn { json: { ...rest, ai, aiError } };"
+      },
+      "id": "cd42de95-eec3-4027-b3fc-7d8961cb56ff",
+      "name": "Read AI Result1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6368,
+        8176
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "231ecde6-3d57-4869-869d-9cffdc76e544",
+      "name": "Merge AI1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        6592,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "adba2a45-44e5-4aac-b8ac-3bac0ca2f666",
+              "leftValue": "={{ !!($json.ai && $json.ai.pickup && $json.ai.pickup.city && $json.ai.dropoff && $json.ai.dropoff.city) && $json.kind === 'message' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "676ab0c6-eb9f-4477-a425-82d33cc73d50",
+      "name": "Needs Miles?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        6816,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "a7409f2d-7e03-48c1-9220-d1ba62b745dc",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "589d1684-2397-4302-a8ec-74ce524735e4",
+      "name": "Demo Maps?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        7040,
+        8176
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Demo stand-in for the maps service.\nconst table = { 'Norcross, GA|Charlotte, NC': 245, 'Athens, GA|Atlanta, GA': 72 };\nconst a = $json.ai;\nconst miles = table[`${a.pickup.city}, ${a.pickup.state}|${a.dropoff.city}, ${a.dropoff.state}`];\nreturn { json: { rows: [{ elements: [miles ? { status: 'OK', distance: { value: Math.round(miles * 1609.344) } } : { status: 'NOT_FOUND' }] }] } };"
+      },
+      "id": "1ad6d2f7-083f-42c8-82ac-6e7a4ef47d9c",
+      "name": "Maps (Simulated)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7264,
+        8080
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://maps.googleapis.com/maps/api/distancematrix/json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "origins",
+              "value": "={{ [$json.ai.pickup.address, $json.ai.pickup.city, $json.ai.pickup.state, $json.ai.pickup.zip].filter(Boolean).join(', ') }}"
+            },
+            {
+              "name": "destinations",
+              "value": "={{ [$json.ai.dropoff.address, $json.ai.dropoff.city, $json.ai.dropoff.state, $json.ai.dropoff.zip].filter(Boolean).join(', ') }}"
+            },
+            {
+              "name": "units",
+              "value": "imperial"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9a363803-e36e-4d23-ba0e-7dd39426da13",
+      "name": "Google Maps: Miles1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7264,
+        8272
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const src = $('Needs Miles?1').item.json;\nconst el = $json.rows?.[0]?.elements?.[0];\nconst miles = el?.status === 'OK' ? Math.round(el.distance.value / 1609.344) : null;\nreturn { json: { ...src, miles, milesError: miles == null ? (el?.status || ($json.error ? 'Maps call failed' : 'No route')) : '' } };"
+      },
+      "id": "b7ab7762-cf82-415d-ab08-e517fe140f0d",
+      "name": "Read Miles1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7488,
+        8176
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "d3c2b24d-271d-4804-a502-2a367a6e4305",
+      "name": "Merge Miles1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        7712,
+        8256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The brain. Goes through emails in the order they arrived and decides what to send.\n// Nothing is sent here: it only plans. State is saved later, and only if every send worked.\nconst cfg = $('Config1').first().json;\nconst store = $getWorkflowStaticData('global');\nconst H = 36e5, now = new Date(cfg.now);\nconst money = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst r2 = n => Math.round(n * 100) / 100;\nconst days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];\nconst fmtDate = d => { if (!d) return 'date to confirm'; const x = new Date(d + 'T12:00:00Z'); return `${days[x.getUTCDay()]} ${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };\nconst place = p => p && p.city ? `${p.city}, ${p.state || ''}`.replace(/, $/, '') : '?';\nconst first = n => (n || '').split(' ')[0] || 'there';\nconst sig = cfg.business.signature;\nconst html = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\\n/g, '<br>');\nconst reSubj = s => /^re:/i.test(s) ? s : `Re: ${s}`;\n\n// ---- state\nconst seedDemo = () => {\n  const ago = h => new Date(now.getTime() - h * H).toISOString();\n  const thread = (id, subject) => ({ threadId: id, subject, lastRfc: `<${id}-last@mail.example>`, refs: `<${id}-last@mail.example>` });\n  return { seq: { quote: cfg.numbering.nextQuote - 1, load: cfg.numbering.nextLoad - 1 }, processed: [],\n    threads: { 't-midtown': 'Q-2026-0385', 't-gwinnett': 'Q-2026-0386', 't-bluesky': 'Q-2026-0387' },\n    quotes: {\n      'Q-2026-0385': { id: 'Q-2026-0385', status: 'quote_sent', quotedAt: ago(26), followUps: 0, finalPrice: 690,\n        customer: { name: 'Marcus Lee', company: 'Midtown Signs & Graphics', email: 'marcus@midtownsigns.example' },\n        fields: { pickup: { city: 'Atlanta', state: 'GA' }, dropoff: { city: 'Savannah', state: 'GA' }, pickup_date: '2026-10-02' },\n        thread: thread('t-midtown', 'Price for a run to Savannah') },\n      'Q-2026-0386': { id: 'Q-2026-0386', status: 'awaiting_owner', ownerAskedAt: ago(3), ownerReminders: 0, price: { total: 410 },\n        customer: { name: 'Ana Ruiz', company: 'Gwinnett Print Co', email: 'ana@gwinnettprint.example' },\n        fields: { pickup: { city: 'Duluth', state: 'GA' }, dropoff: { city: 'Chattanooga', state: 'TN' }, pickup_date: '2026-10-01' },\n        thread: thread('t-gwinnett', 'Quote request') },\n      'Q-2026-0387': { id: 'Q-2026-0387', status: 'quote_sent', quotedAt: ago(3), followUps: 0, finalPrice: 280,\n        customer: { name: 'Rosa Diaz', company: 'Blue Sky Labs', email: 'rosa@blueskylabs.example' },\n        fields: { pickup: { city: 'Smyrna', state: 'GA' }, dropoff: { city: 'Marietta', state: 'GA' }, pickup_date: '2026-10-01' },\n        thread: thread('t-bluesky', 'Courier to Marietta') },\n    }, brokerLoads: {} };\n};\nconst fresh = () => ({ seq: { quote: cfg.numbering.nextQuote - 1, load: cfg.numbering.nextLoad - 1 },\n  processed: [], threads: {}, quotes: {}, brokerLoads: {} });\nconst S = JSON.parse(JSON.stringify(cfg.demo ? seedDemo() : (store.state || fresh())));\nconst sent = new Set(cfg.demo ? [] : (store.sentKeys || []));\n\n// ---- outputs\nconst actions = [], log = [], processedIds = [];\nconst say = (m, result, quote = '') => log.push({ at: m ? m.receivedAt : cfg.now, from: m ? m.from.email : '(timer)',\n  subject: m ? m.subject : '', kind: m ? m.kind : 'timer', result, quote });\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst email = (key, e) => {\n  if (sent.has(key)) { log.push({ at: cfg.now, from: '', subject: e.subject, kind: 'skip', result: `Already sent (${key})`, quote: '' }); return; }\n  const redirect = cfg.demo && cfg.demoInbox;\n  const banner = redirect ? `<div style=\"background:#FBF4E8;border-left:4px solid #E8A33D;padding:8px 12px;margin:0 0 14px;font-size:12px;color:#6b7280\">DEMO: in a live run this goes to <b>${e.to}</b> (${e.purpose})</div>` : '';\n  const body = `<div style=\"font-family:Arial,sans-serif;font-size:14px\">${banner}${html(e.text)}</div>`;\n  let demoInfo = null;\n  if (redirect) {\n    const ref = (/\\b(Q-\\d{4}-\\d{4}|RFB-\\d+)\\b/.exec(`${e.subject} ${e.text}`) || [])[1] || key;\n    demoInfo = { convKey: e.threadId ? `customer:${e.threadId}` : `owner:${ref}`, subject: e.subject, html: body, realTo: e.to };\n    e = { ...e, subject: `[Demo] ${e.subject}`, to: cfg.demoInbox, toName: '', inReplyTo: null, refs: null, threadId: null, realTo: e.to };\n  }\n  const to = e.toName ? `\"${e.toName.replace(/\"/g, '')}\" <${e.to}>` : `<${e.to}>`;\n  const mime = [`To: ${enc(to)}`, `Subject: ${enc(e.subject)}`, e.inReplyTo ? `In-Reply-To: ${e.inReplyTo}` : null,\n    e.refs ? `References: ${e.refs}` : null, 'X-Quote-Bot: 1', 'MIME-Version: 1.0', 'Content-Type: text/html; charset=UTF-8', '', body]\n    .filter(x => x !== null).join('\\r\\n');\n  actions.push({ type: 'email', key, purpose: e.purpose, to: e.realTo || e.to, subject: e.subject, preview: e.text,\n    threadId: e.threadId || null, demo: demoInfo, raw: Buffer.from(mime).toString('base64url') });\n};\nconst row = (key, r) => { if (sent.has(key)) return; actions.push({ type: 'sheet_row', key, purpose: 'tracker row', row: r }); };\nconst toCustomer = (q, key, purpose, text) => email(key, { purpose, to: q.customer.email, toName: q.customer.name,\n  subject: reSubj(q.thread.subject), threadId: q.thread.threadId, inReplyTo: q.thread.lastRfc, refs: q.thread.refs, text });\nconst toOwner = (key, purpose, subject, text) => email(key, { purpose, to: cfg.owner.email, subject, text });\n\n// ---- pricing and questions\nconst NEED = [['pickup', f => f.pickup?.city], ['dropoff', f => f.dropoff?.city], ['date', f => f.pickup_date],\n              ['size', f => f.pieces?.count], ['weight', f => f.weight_lb]];\nconst ASK = { pickup: 'where it picks up', dropoff: 'where it goes', date: 'what day you need it',\n              size: 'how many pallets or cartons', weight: 'roughly what it weighs' };\nconst price = (f, miles) => {\n  const p = cfg.pricing, lines = [];\n  const lh = r2(miles * p.perMile);\n  lines.push(lh >= p.minimum ? { label: `Linehaul, ${miles} mi x ${money(p.perMile)}/mi`, amount: lh, base: true }\n                             : { label: `Minimum charge (${miles} mi)`, amount: p.minimum, base: true });\n  if (f.same_day) lines.push({ label: 'Same-day delivery', amount: p.sameDay });\n  if (f.driver_assist) lines.push({ label: 'Driver help at delivery', amount: p.driverAssist });\n  if (f.after_hours) lines.push({ label: 'After-hours', amount: p.afterHours });\n  return { lines, total: r2(lines.reduce((s, l) => s + l.amount, 0)) };\n};\nconst merge = (a, b) => { const out = { ...a }; for (const [k, v] of Object.entries(b || {})) {\n  if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = merge(a?.[k] || {}, v);\n  else if (v !== null && v !== undefined && v !== '') out[k] = v; } return out; };\nconst lane = q => `${place(q.fields.pickup)} to ${place(q.fields.dropoff)}`;\nconst size = f => [f.pieces?.count ? `${f.pieces.count} ${f.pieces.type || 'pieces'}` : null, f.weight_lb ? `${f.weight_lb.toLocaleString('en-US')} lb` : null].filter(Boolean).join(', ');\n\nconst priceOrAsk = (q, m) => {\n  const missing = NEED.filter(([, has]) => !has(q.fields)).map(([n]) => n);\n  if (missing.length) {\n    if ((q.asked || 0) >= 2) { q.status = 'needs_owner'; toOwner(`${q.id}:stuck`, 'owner: stuck', `[${q.id}] Needs you: still missing ${missing.join(', ')}`,\n      `${q.customer.company || q.customer.name} (${q.customer.email}) still hasn't said ${missing.map(x => ASK[x]).join(' or ')}.\\nOver to you.`); say(m, 'Asked twice already. Handed to owner.', q.id); return; }\n    q.status = 'awaiting_info'; q.asked = (q.asked || 0) + 1;\n    const words = missing.map(x => ASK[x]);\n    const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];\n    toCustomer(q, `${m.id}:ask`, 'question to customer', `Hi ${first(q.customer.name)},\\n\\nQuick question so I can price this: ${list}?\\n\\n${sig}`);\n    say(m, `Missing ${missing.join(', ')}. Asked one question.`, q.id); return;\n  }\n  if (q.miles == null) { q.status = 'needs_owner';\n    toOwner(`${q.id}:nomiles`, 'owner: no miles', `[${q.id}] Needs you: couldn't work out miles for ${lane(q)}`,\n      `The maps lookup failed for ${lane(q)}. Please price this one by hand.\\nCustomer: ${q.customer.company || q.customer.name} (${q.customer.email})`);\n    say(m, 'No miles. Handed to owner.', q.id); return; }\n  q.price = price(q.fields, q.miles); q.status = 'awaiting_owner'; q.ownerAskedAt = m.receivedAt; q.ownerReminders = 0;\n  const f = q.fields;\n  toOwner(`${q.id}:approval`, 'approval request to owner', `[${q.id}] Approve quote: ${lane(q)}, ${money(q.price.total)}`,\n    `${q.customer.company || q.customer.name} wants a price.\\n\\n${lane(q)}, ${q.miles} mi\\nPickup: ${fmtDate(f.pickup_date)}${f.pickup_time ? ' ' + f.pickup_time : ''}${f.deliver_by ? `, deliver by ${f.deliver_by}` : ''}\\nLoad: ${size(f)}${f.notes ? `\\nNotes: ${f.notes}` : ''}\\n\\n${q.price.lines.map(l => `${l.label}: ${money(l.amount)}`).join('\\n')}\\nTotal: ${money(q.price.total)}\\n\\nReply YES to send it.\\nReply with a different price (e.g. 600) to send that instead.\\nReply NO to skip it.`);\n  say(m, `Priced at ${money(q.price.total)}. Sent to owner for approval.`, q.id);\n};\n\n// ---- handlers\nconst onCustomer = m => {\n  const qid = S.threads[m.threadId], ai = m.ai || {};\n  if (qid) {\n    const q = S.quotes[qid];\n    q.thread.lastRfc = m.rfcMessageId; q.thread.refs = [q.thread.refs, m.rfcMessageId].filter(Boolean).join(' ');\n    if (m.aiError) { toOwner(`${m.id}:aifail`, 'owner: unreadable reply', `[${q.id}] Needs you: couldn't read a reply`, `${q.customer.email} replied but I couldn't read it.\\nSubject: ${m.subject}`); say(m, 'AI failed. Owner told.', q.id); return; }\n    if (q.status === 'awaiting_info') { q.fields = merge(q.fields, ai); if (q.miles == null && m.miles != null) q.miles = m.miles; priceOrAsk(q, m); return; }\n    if (['quote_sent', 'followed_up'].includes(q.status)) {\n      const intent = ai.intent || '';\n      if (intent === 'accept') {\n        const po = ai.po_number || (/\\bPO[\\s#:]*([A-Z0-9-]+)/i.exec(m.text) || [])[0] || null;\n        q.status = 'booked'; S.seq.load += 1; q.loadId = `${cfg.numbering.loadPrefix}${S.seq.load}`; q.po = po;\n        const p = q.override ? { base: q.finalPrice, extras: 0 } : { base: q.price.lines.find(l => l.base).amount, extras: r2(q.price.total - q.price.lines.find(l => l.base).amount) };\n        row(`${q.id}:row`, { 'Load ID': q.loadId, Customer: q.customer.company || q.customer.name, Type: 'Direct', 'Customer ref': po || q.id,\n          'Pickup date': q.fields.pickup_date, Origin: place(q.fields.pickup), Destination: place(q.fields.dropoff),\n          'Linehaul ($)': p.base, 'Accessorials ($)': p.extras, 'Terms (days)': cfg.termsDays, Notes: `Quote ${q.id}${q.override ? ', price set by owner' : ''}` });\n        toCustomer(q, `${q.id}:booked`, 'booking confirmation', `Hi ${first(q.customer.name)},\\n\\nBooked. Your load number is ${q.loadId}${po ? ` (your ref ${po})` : ''}.\\nPickup ${fmtDate(q.fields.pickup_date)}${q.fields.pickup_time ? ' around ' + q.fields.pickup_time : ''} from ${place(q.fields.pickup)}. I'll text when I'm on the way.\\n\\n${sig}`);\n        toOwner(`${q.id}:owner-booked`, 'owner: booked', `Booked: ${q.loadId}, ${lane(q)}, ${money(q.finalPrice)}`, `${q.customer.company || q.customer.name} booked quote ${q.id}.\\nPickup ${fmtDate(q.fields.pickup_date)}${q.fields.pickup_time ? ' ' + q.fields.pickup_time : ''}. Added to the tracker.`);\n        say(m, `Customer accepted. Booked as ${q.loadId}, tracker row added.`, q.id); return;\n      }\n      if (intent === 'decline') {\n        q.status = 'lost';\n        toCustomer(q, `${q.id}:lost`, 'polite close', `Hi ${first(q.customer.name)},\\n\\nUnderstood, thanks for letting me know. Happy to quote again any time.\\n\\n${sig}`);\n        toOwner(`${q.id}:owner-lost`, 'owner: lost', `Lost: ${q.id}, ${lane(q)}`, `${q.customer.company || q.customer.name} passed on ${money(q.finalPrice)}.\\nReason given: ${ai.notes || 'none'}`);\n        say(m, 'Customer declined. Marked lost, owner told.', q.id); return;\n      }\n    }\n    toOwner(`${m.id}:fwd`, 'owner: customer needs you', `[${q.id}] ${q.customer.company || q.customer.name} replied`, `They wrote:\\n\\n${(m.text || '').slice(0, 800)}\\n\\nReply to them directly.`);\n    say(m, `Reply on ${q.status} quote forwarded to owner.`, q.id); return;\n  }\n  if (m.aiError) { toOwner(`${m.id}:aifail`, 'owner: unreadable email', `Needs you: couldn't read an email`, `From: ${m.from.email}\\nSubject: ${m.subject}`); say(m, 'AI failed. Owner told.'); return; }\n  if (ai.intent !== 'quote_request') { say(m, `Not a quote request (${ai.intent || 'unknown'}). Left alone.`); return; }\n  S.seq.quote += 1; const id = `${cfg.numbering.quotePrefix}${String(S.seq.quote).padStart(4, '0')}`;\n  const q = { id, status: 'new', customer: { name: ai.contact_name || m.from.name, company: ai.company || '', email: m.from.email },\n    fields: ai, miles: m.miles ?? null, receivedAt: m.receivedAt,\n    thread: { threadId: m.threadId, subject: m.subject, lastRfc: m.rfcMessageId, refs: [m.references, m.rfcMessageId].filter(Boolean).join(' ') } };\n  S.quotes[id] = q; S.threads[m.threadId] = id;\n  toCustomer(q, `${m.id}:ack`, 'instant reply', `Hi ${first(q.customer.name)},\\n\\nGot it. Your quote is coming shortly.\\n\\n${sig}`);\n  priceOrAsk(q, m);\n};\n\nconst onOwner = m => {\n  const qid = (/\\[(Q-\\d{4}-\\d{4})\\]/.exec(m.subject) || [])[1], q = S.quotes[qid];\n  if (!q) { say(m, `Owner replied about unknown quote ${qid}.`); return; }\n  if (q.status !== 'awaiting_owner') { say(m, `Owner replied, but ${qid} is already ${q.status}. Nothing to do.`, qid); return; }\n  const said = (m.text || '').split(/\\n(On .+wrote:|-----Original Message-----|From: )/)[0].split('\\n').map(s => s.trim()).find(s => s && !s.startsWith('>')) || '';\n  const num = /^\\$?\\s*(\\d{2,5}(?:\\.\\d{1,2})?)\\b/.exec(said.replace(/,/g, ''));\n  if (/^(no|skip|stop|cancel)\\b/i.test(said)) { q.status = 'skipped'; say(m, 'Owner said NO. Quote skipped.', qid); return; }\n  if (!/^(yes|y|ok|okay|send|approve)\\b/i.test(said) && !num) {\n    toOwner(`${m.id}:help`, 'owner: didn\\'t understand', `Re: [${qid}] Reply YES, NO or a price`, `I couldn't read \"${said.slice(0, 60)}\". Reply YES, NO, or a price like 600.`);\n    say(m, 'Owner reply unclear. Asked again.', qid); return; }\n  q.override = !!num; q.finalPrice = num ? Number(num[1]) : q.price.total; q.status = 'quote_sent'; q.quotedAt = m.receivedAt; q.followUps = 0;\n  const f = q.fields;\n  const breakdown = q.override ? `All-in price: ${money(q.finalPrice)}` : `${q.price.lines.map(l => `${l.label}: ${money(l.amount)}`).join('\\n')}\\nTotal: ${money(q.finalPrice)}`;\n  toCustomer(q, `${q.id}:quote`, 'quote to customer', `Hi ${first(q.customer.name)},\\n\\nHere's your quote, ${q.id}:\\n\\n${lane(q)}\\nPickup: ${fmtDate(f.pickup_date)}${f.pickup_time ? ' ' + f.pickup_time : ''}${f.deliver_by ? `, delivered by ${f.deliver_by}` : ''}\\nLoad: ${size(f)}\\n\\n${breakdown}\\n\\nReply \"yes\" to book. Add your PO number if you use one.\\n\\n${sig}`);\n  say(m, `Owner ${num ? `set price ${money(q.finalPrice)}` : 'said YES'}. Quote sent to customer.`, qid);\n};\n\nconst onRateCon = m => {\n  const r = m.ai;\n  if (m.aiError || !r || !r.load_number) { toOwner(`${m.id}:rc-fail`, 'owner: unreadable rate con', `Needs you: couldn't read a rate con`, `From: ${m.from.email}\\nSubject: ${m.subject}\\n${m.aiError || m.pdfError || 'No load number found'}`); say(m, 'Rate con unreadable. Owner told.'); return; }\n  if (S.brokerLoads[r.load_number]) { toOwner(`${m.id}:rc-dup`, 'owner: rate con again', `Rate con again for ${r.load_number}: check for changes`, `${r.broker_name} sent another rate con for ${r.load_number}. Rate now ${money(r.rate_total)}. Check what changed.`); say(m, 'Second rate con for same load. Owner told, no new row.', r.load_number); return; }\n  const d = r.detention || {};\n  const det = d.free_hours != null ? `Detention: ${d.free_hours} hr free, ${money(d.rate_per_hour)}/hr, ${d.increment_minutes || 15}-min blocks, cap ${d.cap_per_stop ? money(d.cap_per_stop) : 'none'}` : 'Detention: not stated';\n  S.brokerLoads[r.load_number] = { broker: r.broker_name, billingEmail: r.billing_email, detention: d, appointment: r.delivery?.appointment, threadId: m.threadId };\n  row(`${r.load_number}:row`, { 'Load ID': r.load_number, Customer: r.broker_name, Type: 'Broker', 'Customer ref': r.load_number,\n    'Pickup date': r.pickup?.date, Origin: place(r.pickup), Destination: place(r.delivery), 'Linehaul ($)': r.rate_total, 'Accessorials ($)': 0,\n    'Terms (days)': r.payment_terms_days || 30, Notes: `${det}. Bill to ${r.billing_email || '?'}` });\n  toOwner(`${r.load_number}:owner-rc`, 'owner: broker load', `Broker load: ${r.load_number}, ${place(r.pickup)} to ${place(r.delivery)}, ${money(r.rate_total)}`,\n    `${r.broker_name} sent a rate con.\\n\\nPickup: ${r.pickup?.name}, ${place(r.pickup)}, ${fmtDate(r.pickup?.date)} ${r.pickup?.window || ''}\\nDelivery: ${r.delivery?.name}, ${place(r.delivery)}, appt ${r.delivery?.appointment || '?'}\\nRate: ${money(r.rate_total)}${r.miles ? `, ${r.miles} mi` : ''}\\n${det}\\n\\nAdded to the tracker. Sign and return the rate con to ${m.from.email}.`);\n  say(m, `Rate con read. ${r.load_number} added to tracker with detention rules.`, r.load_number);\n};\n\n// ---- run through today's emails, oldest first\nconst msgs = $input.all().map(i => i.json).filter(m => !m.none).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));\nfor (const m of msgs) {\n  if (S.processed.includes(m.id)) { say(m, 'Duplicate. Already handled, skipped.'); continue; }\n  S.processed.push(m.id); processedIds.push(m.id);\n  if (m.kind === 'ignore') say(m, `Ignored: ${m.reason}`);\n  else if (m.kind === 'owner_reply') onOwner(m);\n  else if (m.kind === 'rate_con') onRateCon(m);\n  else onCustomer(m);\n}\n\n// ---- timers\nfor (const q of Object.values(S.quotes)) {\n  const since = t => (now - new Date(t)) / H;\n  if (q.status === 'quote_sent' && (q.followUps || 0) === 0 && since(q.quotedAt) >= cfg.followUpHours) {\n    q.status = 'followed_up'; q.followUps = 1;\n    toCustomer(q, `${q.id}:followup1`, 'follow-up to customer', `Hi ${first(q.customer.name)},\\n\\nJust checking you saw quote ${q.id} for ${lane(q)} (${money(q.finalPrice)}). Happy to adjust the pickup time if that helps.\\n\\n${sig}`);\n    say(null, `No answer in ${cfg.followUpHours}h. Follow-up sent.`, q.id);\n  }\n  if (q.status === 'awaiting_owner' && (q.ownerReminders || 0) === 0 && since(q.ownerAskedAt) >= cfg.ownerReminderHours) {\n    q.ownerReminders = 1;\n    toOwner(`${q.id}:owner-reminder`, 'reminder to owner', `Reminder: [${q.id}] waiting for your YES`, `${q.customer.company || q.customer.name} is still waiting on a price for ${lane(q)} (${money(q.price.total)}).\\nReply to the original approval email with YES, NO or a price.`);\n    say(null, `Owner hasn't approved in ${cfg.ownerReminderHours}h. Reminder sent.`, q.id);\n  }\n}\n\nS.processed = S.processed.slice(-2000);\nreturn [{ json: { type: 'plan', snapshot: S, processedIds, log } }, ...actions.map(a => ({ json: a }))];"
+      },
+      "id": "ea2ce2f2-6ade-4ba9-ac99-11e6545c30ed",
+      "name": "Decide1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7936,
+        8320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "8f89a8a4-39ed-4941-b3d9-48d098e481d7",
+              "leftValue": "={{ $('Config1').first().json.demo && !$('Config1').first().json.demoInbox }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ea4f2dc9-05d2-4d3d-b7d8-3585f46b0607",
+      "name": "Demo Send?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        8160,
+        8320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo stand-in for Gmail and Google Sheets. Nothing leaves the building.\nreturn $input.all().map(({ json: a }, i) => ({ json: a.type === 'plan' ? a : { ...a, result: { status: 'sent', simulated: true, id: `sim-${i}` } } }));"
+      },
+      "id": "e4c5fba5-a4ef-4afd-81f3-86a35ad897d6",
+      "name": "Outbox (Simulated)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9280,
+        7776
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "a84f3544-07aa-4b14-8008-4367ba963bfd",
+              "leftValue": "={{ $json.type === 'email' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c12dff14-a7d9-46c4-b870-fa0f4b3c7568",
+      "name": "Is Email?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        8384,
+        8624
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.threadId ? { raw: $json.raw, threadId: $json.threadId } : { raw: $json.raw }) }}",
+        "options": {}
+      },
+      "id": "d6da907c-7949-4db3-8c55-a6f012861039",
+      "name": "Gmail: Send1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9504,
+        8320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "7aaccc0f-0607-4482-86d4-596eb7719463",
+              "leftValue": "={{ $json.type === 'sheet_row' && !$('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b88fe80a-83f2-4db0-8497-550e0f5b32dc",
+      "name": "Is Row?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        8608,
+        8752
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Config1').first().json.sheet.id }}/values/{{ encodeURIComponent($('Config1').first().json.sheet.tab + '!A:X') }}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [[ $json.row['Load ID'], $json.row.Customer, $json.row.Type, $json.row['Customer ref'], '', $json.row['Pickup date'] || '', $json.row.Origin, '', $json.row.Destination, $json.row['Linehaul ($)'], $json.row['Accessorials ($)'], '=INDIRECT(\"J\"&ROW())+INDIRECT(\"K\"&ROW())', '', '', '', '', $json.row['Terms (days)'], '', '', '', '', '', '', $json.row.Notes ]] }) }}",
+        "options": {}
+      },
+      "id": "35884b15-12fb-4782-8efd-670da2c8849d",
+      "name": "Sheets: Add Load Row1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8832,
+        8672
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const a = $('Is Row?1').item.json;\nconst failed = !!$json.error;\nreturn { json: { ...a, result: { status: failed ? 'failed' : 'sent', error: failed ? String($json.error.message || $json.error) : '' } } };"
+      },
+      "id": "067f4abc-cc9b-42eb-83dc-36f2b8099e56",
+      "name": "Row Result1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9056,
+        8672
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "3fdcc3aa-3b55-498f-883c-5b08cab61980",
+      "name": "Merge Out1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        9280,
+        8352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Save state only if every send worked. If one failed, the whole run repeats next minute,\n// and anything that already went out is skipped by its key. Nothing is ever sent twice.\nconst cfg = $('Config1').first().json;\nconst store = $getWorkflowStaticData('global');\nconst items = $input.all().map(i => i.json);\nconst plan = items.find(i => i.type === 'plan');\nconst acts = items.filter(i => i.type !== 'plan');\nconst failed = acts.filter(a => a.result?.status === 'failed');\nif (!cfg.demo) {\n  store.sentKeys = [...new Set([...(store.sentKeys || []), ...acts.filter(a => a.result?.status === 'sent').map(a => a.key)])].slice(-3000);\n  if (!failed.length) store.state = plan.snapshot;\n}\nreturn [{ json: {\n  mode: cfg.demo ? 'demo' : 'live', committed: !failed.length,\n  emailsHandled: plan.log.filter(l => l.kind !== 'timer' && l.kind !== 'skip').length,\n  sent: acts.filter(a => a.result?.status === 'sent').length, failed: failed.map(a => `${a.key}: ${a.result.error}`),\n  processedIds: failed.length ? [] : plan.processedIds, doneLabel: cfg.doneLabel,\n  log: plan.log, outbox: acts.map(a => ({ type: a.type, purpose: a.purpose, to: a.to || '', subject: a.subject || '', status: a.result?.status })),\n}}];"
+      },
+      "id": "f5db50be-3d7e-407d-bedf-debef8d95f96",
+      "name": "Commit1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9504,
+        7840
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Readable view of the run: what came in, what it decided, what went out.\nconst c = $input.first().json;\nconst inbox = c.log.map(l => ({ json: { section: '1. What came in', time: (l.at || '').slice(11, 16), from: l.from, quote: l.quote, what_happened: l.result } }));\nconst outbox = $('Decide1').all().map(i => i.json).filter(a => a.type !== 'plan').map(a => ({ json: {\n  section: '2. What went out', type: a.type === 'email' ? 'email' : 'tracker row', to: a.to || 'Google Sheet', purpose: a.purpose,\n  subject: a.subject || '', preview: a.type === 'email' ? a.preview : JSON.stringify(a.row) } }));\nreturn [...inbox, ...outbox];"
+      },
+      "id": "089e4ca8-ecc4-4681-afc3-2c155b42f0b8",
+      "name": "Run Report1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9728,
+        7936
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "1215672a-0bf7-4bec-a046-72e37a9a9a44",
+              "leftValue": "={{ $json.mode === 'live' && $json.processedIds.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97b84664-3329-468b-8bea-26f6c75ca632",
+      "name": "Label Handled?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        9728,
+        8128
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/labels",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "580f32a7-9261-46e5-89ad-4db5f837ccd3",
+      "name": "Gmail: Get Labels1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9952,
+        8128
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Commit1').first().json;\nconst label = ($json.labels || []).find(l => l.name.toLowerCase() === c.doneLabel.toLowerCase());\nif (!label) throw new Error(`Create a Gmail label called \"${c.doneLabel}\" so handled emails aren't read twice.`);\nreturn [{ json: { ids: c.processedIds, labelId: label.id } }];"
+      },
+      "id": "e21824c2-b7de-4a43-bd48-79015bb8012c",
+      "name": "Pick Label1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10176,
+        8128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/batchModify",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: $json.ids, addLabelIds: [$json.labelId] }) }}",
+        "options": {}
+      },
+      "id": "15d1305b-2086-4490-ba92-6626be22bcbf",
+      "name": "Gmail: Label Handled1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10400,
+        8128
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Automation 1: Quote request capture\n\nEvery price request gets a reply within a minute. The owner approves each price by replying to an email: **YES**, **NO**, or a new price like **600**.\n\nBroker rate cons skip the quote and go straight into the tracker with their detention rules.\n\n**Run Demo** plays 10 sample emails. No credentials, nothing sent. Open **Run Report** for the story.",
+        "height": 300,
+        "width": 560,
+        "color": 4
+      },
+      "id": "13f412f3-cb20-4022-905a-174e34b6dcd3",
+      "name": "Note f8e47a1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1936,
+        7792
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Two ways to run\n\n- **Run Demo**: sample emails, simulated AI, maps, Gmail and Sheets\n- **Every Minute (Live)**: your real inbox\n\nConfig checks which one fired. Demo state never touches live state.",
+        "height": 220,
+        "width": 440,
+        "color": 7
+      },
+      "id": "9162bc86-6d74-4c7c-a6ff-d0f084a708f2",
+      "name": "Note ac0b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2672,
+        7904
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Cheap rules before AI\n\nBot's own emails, newsletters and no-reply senders are dropped without calling the AI. Owner replies are spotted by the quote number in the subject.\n\nOnly real customer emails and rate con PDFs cost an AI call.",
+        "height": 240,
+        "width": 440,
+        "color": 5
+      },
+      "id": "fd095413-c5d6-424d-bc44-595e640cc89b",
+      "name": "Note 7ac",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        5152,
+        7600
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## The brain\n\n**Decide** goes through emails oldest first and plans every email and tracker row. It sends nothing itself.\n\nMissing info → one question, never a guess. Asked twice and still missing → over to the owner.\n\nTimers: customer silent 24h → one follow-up. Owner silent 2h → one reminder.",
+        "height": 300,
+        "width": 480,
+        "color": 3
+      },
+      "id": "5c58c69a-ebc3-4b59-b4f4-b24e37823d63",
+      "name": "Note ",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        7664,
+        7600
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Built for failure\n\nEvery send has a key, like `Q-2026-0388:quote`. Sent keys are saved.\n\nIf any send fails, state isn't saved, so the run repeats next minute. Keys stop anything already sent from going twice.\n\nBad AI output, a failed maps lookup or an unreadable PDF → the owner gets an email. The run never crashes.",
+        "height": 320,
+        "width": 480,
+        "color": 6
+      },
+      "id": "c796b367-f6ca-4078-87d0-136bd5e3a047",
+      "name": "Note 9bed5d1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        8544,
+        7504
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Going live\n\n1. Config: business email, owner email, Google Sheet ID\n2. Create the Gmail label **quote-bot-done**\n3. Credentials: Gmail on the Gmail nodes, OpenAI on the OpenAI node, Google Sheets on the Sheets node, a Google Maps key (Query Auth, name `key`) on the Maps node\n4. Activate the workflow\n\nTracker formula columns: copy them down in the sheet. This only writes the input columns and Total.",
+        "height": 360,
+        "width": 520,
+        "color": 7
+      },
+      "id": "d47041e6-495d-4cc2-b2f4-16b42b34063c",
+      "name": "Note b7c3fb1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        9200,
+        8816
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "2d8392e4-5d49-4da5-9d10-f6953a23bf69",
+              "leftValue": "={{ $('Config1').first().json.report && (($json.mode === 'demo' && $('Config1').first().json.report.onDemo) || ($json.mode === 'live' && $('Config1').first().json.report.onLive && ($json.emailsHandled > 0 || $json.sent > 0))) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f434053e-bea1-4be5-8594-707ea9688811",
+      "name": "Send Report?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        9728,
+        7744
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the run into one readable email: what came in, what went out, and every email it wrote.\nconst cfg = $('Config1').first().json;\nconst c = $input.first().json;\nconst acts = $('Decide1').all().map(i => i.json).filter(a => a.type !== 'plan');\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst td = 'style=\"padding:6px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:13px\"';\nconst th = 'style=\"padding:6px 10px;background:#14213D;color:#fff;text-align:left;font-size:12px\"';\nconst table = (heads, rows) => `<table style=\"border-collapse:collapse;width:100%;margin:8px 0 20px\">`\n  + `<tr>${heads.map(h => `<th ${th}>${h}</th>`).join('')}</tr>`\n  + rows.map(r => `<tr>${r.map(v => `<td ${td}>${esc(v)}</td>`).join('')}</tr>`).join('') + `</table>`;\n\nconst emails = acts.filter(a => a.type === 'email'), rows = acts.filter(a => a.type === 'sheet_row');\nconst tag = c.mode === 'demo' ? '[Demo] ' : '';\nconst subject = `${tag}Quote bot: ${c.emailsHandled} email${c.emailsHandled === 1 ? '' : 's'} in, ${emails.length} sent, ${rows.length} tracker row${rows.length === 1 ? '' : 's'}`;\n\nconst inTable = table(['Time', 'From', 'Quote / load', 'What happened'],\n  c.log.map(l => [(l.at || '').slice(11, 16), l.from, l.quote, l.result]));\nconst outTable = table(['Type', 'To', 'Why', 'Subject'],\n  acts.map(a => [a.type === 'email' ? 'Email' : 'Tracker row', a.to || 'Google Sheet', a.purpose, a.subject || a.row?.['Load ID'] || '']));\nconst rowTable = rows.length ? table(['Load ID', 'Customer', 'Type', 'Ref', 'Lane', 'Linehaul', 'Extras', 'Notes'],\n  rows.map(r => { const x = r.row; return [x['Load ID'], x.Customer, x.Type, x['Customer ref'], `${x.Origin} to ${x.Destination}`,\n    `$${Number(x['Linehaul ($)']).toFixed(2)}`, `$${Number(x['Accessorials ($)']).toFixed(2)}`, x.Notes]; })) : '<p>None this run.</p>';\nconst written = emails.map(e => `<div style=\"border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin:0 0 12px\">`\n  + `<div style=\"font-size:12px;color:#6b7280\">To ${esc(e.to)} · ${esc(e.purpose)}</div>`\n  + `<div style=\"font-weight:600;margin:4px 0 8px\">${esc(e.subject)}</div>`\n  + `<div style=\"font-size:13px;white-space:pre-wrap\">${esc(e.preview)}</div></div>`).join('');\nconst failed = c.failed.length ? `<p style=\"color:#B42318\"><b>Failed (will retry next run):</b> ${esc(c.failed.join('; '))}</p>` : '';\n\nconst html = `<div style=\"font-family:Arial,sans-serif;color:#1f2937;max-width:900px\">`\n  + `<h2 style=\"color:#14213D;margin:0 0 4px\">Quote bot run report</h2>`\n  + `<p style=\"color:#6b7280;margin:0 0 16px\">${c.mode === 'demo' ? (cfg.demoInbox ? `Demo run with sample emails. Every email was sent to ${esc(cfg.demoInbox)} instead of the customer. Tracker rows were not written.` : 'Demo run with sample emails. Only this report was actually sent.') : 'Live run.'} `\n  + `${c.emailsHandled} emails handled, ${emails.length} emails sent, ${rows.length} tracker rows added.</p>${failed}`\n  + `<h3 style=\"color:#14213D\">1. What came in</h3>${inTable}`\n  + `<h3 style=\"color:#14213D\">2. What went out</h3>${outTable}`\n  + `<h3 style=\"color:#14213D\">3. Tracker rows added</h3>${rowTable}`\n  + `<h3 style=\"color:#14213D\">4. Every email it wrote</h3>${written}</div>`;\n\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst mime = [`To: <${cfg.report.to}>`, `Subject: ${enc(subject)}`, 'X-Quote-Bot: 1', 'MIME-Version: 1.0',\n  'Content-Type: text/html; charset=UTF-8', '', html].join('\\r\\n');\nreturn [{ json: { to: cfg.report.to, subject, raw: Buffer.from(mime).toString('base64url') } }];"
+      },
+      "id": "1e2c8d67-1069-4b4a-919d-dc252f5f757d",
+      "name": "Build Report Email1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9952,
+        7744
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {}
+      },
+      "id": "26eb43c5-cb05-4e9f-80a3-b5cc88769fe0",
+      "name": "Gmail: Send Report1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10176,
+        7744
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Run Demo sends real emails\n\nEvery email the bot writes goes to **demoInbox** in Config, threaded by conversation: one thread per customer, one per quote on the owner side. A banner in each says who it was really for.\n\nThen a full run report. Tracker rows aren't written in demo.\n\n`demoInbox: ''` keeps demo emails simulated.",
+        "height": 300,
+        "width": 420,
+        "color": 4
+      },
+      "id": "afa7ce88-e64e-4d40-997f-2fb270ad7a0e",
+      "name": "Note report1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        9440,
+        7408
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "1e5a168b-aa44-4c10-b8fa-f0f184d8af7c",
+      "name": "Send One At A Time1",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        9056,
+        8352
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Demo only: put each email into its conversation's thread, so Lena's emails stack\n// under one subject and each quote's owner emails stack under another.\n// Live emails pass straight through (they already reply into the customer's real thread).\nconst a = $json;\nif (!a.demo) return { json: a };\nconst cfg = $('Config1').first().json;\nconst store = $getWorkflowStaticData('global');\nconst runId = $execution.id;\nif (store.demoRun !== runId) { store.demoRun = runId; store.demoThreads = {}; }\nconst t = store.demoThreads[a.demo.convKey];\nconst base = t ? t.base : `[Demo] ${a.demo.subject.replace(/^re:\\s*/i, '')}`;\nconst subject = t ? `Re: ${base}` : base;\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst mime = [`To: <${cfg.demoInbox}>`, `Subject: ${enc(subject)}`,\n  t ? `In-Reply-To: ${t.msgId}` : null, t ? `References: ${t.refs}` : null,\n  'X-Quote-Bot: 1', 'MIME-Version: 1.0', 'Content-Type: text/html; charset=UTF-8', '', a.demo.html]\n  .filter(x => x !== null).join('\\r\\n');\nreturn { json: { ...a, subject, threadId: t ? t.threadId : null, threadBase: base, raw: Buffer.from(mime).toString('base64url') } };"
+      },
+      "id": "5ff5846e-ab0c-4e02-a1da-d0353cd28c4b",
+      "name": "Thread It1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9280,
+        8160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}?format=metadata&metadataHeaders=Message-ID",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "e248ee75-aabd-4399-a5a4-8eb6c85860df",
+      "name": "Gmail: Get Message-ID1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9728,
+        8320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Record the sent email's thread and Message-ID so the next email in the same conversation joins it.\nconst a = $('Thread It1').item.json;\nconst sentRes = $('Gmail: Send1').item.json;\nconst failed = !!sentRes.error;\nif (!failed && a.demo) {\n  const store = $getWorkflowStaticData('global');\n  const msgId = ((($json.payload || {}).headers || []).find(h => h.name.toLowerCase() === 'message-id') || {}).value;\n  const prev = (store.demoThreads || {})[a.demo.convKey];\n  if (msgId) (store.demoThreads = store.demoThreads || {})[a.demo.convKey] =\n    { threadId: sentRes.threadId, msgId, refs: [prev && prev.refs, msgId].filter(Boolean).join(' '), base: a.threadBase };\n}\nconst { raw, ...rest } = a;\nreturn { json: { ...rest, result: { status: failed ? 'failed' : 'sent', id: sentRes.id || '',\n  error: failed ? String(sentRes.error.message || sentRes.error) : '' } } };"
+      },
+      "id": "0ce70881-1996-458c-977f-8450a3296a52",
+      "name": "Remember Thread1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9952,
+        8352
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every Minute (Live)1": {
+      "main": [
+        [
+          {
+            "node": "Config1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config1": {
+      "main": [
+        [
+          {
+            "node": "Demo?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo?1": {
+      "main": [
+        [
+          {
+            "node": "Sample Inbox1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: Find New Mail1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Inbox1": {
+      "main": [
+        [
+          {
+            "node": "Classify1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Find New Mail1": {
+      "main": [
+        [
+          {
+            "node": "List IDs1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List IDs1": {
+      "main": [
+        [
+          {
+            "node": "New Mail?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Mail?1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Message1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decide1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Message1": {
+      "main": [
+        [
+          {
+            "node": "Parse Messages1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Messages1": {
+      "main": [
+        [
+          {
+            "node": "Rate Con PDF?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Con PDF?1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get PDF1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Mail1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Gmail: Get PDF1": {
+      "main": [
+        [
+          {
+            "node": "Attach PDF1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach PDF1": {
+      "main": [
+        [
+          {
+            "node": "Merge Mail1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Mail1": {
+      "main": [
+        [
+          {
+            "node": "Classify1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify1": {
+      "main": [
+        [
+          {
+            "node": "Needs AI?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs AI?1": {
+      "main": [
+        [
+          {
+            "node": "Build AI Request1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge AI1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Build AI Request1": {
+      "main": [
+        [
+          {
+            "node": "Demo AI?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo AI?1": {
+      "main": [
+        [
+          {
+            "node": "AI (Simulated)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI: Read Email1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI (Simulated)1": {
+      "main": [
+        [
+          {
+            "node": "Read AI Result1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI: Read Email1": {
+      "main": [
+        [
+          {
+            "node": "Read AI Result1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read AI Result1": {
+      "main": [
+        [
+          {
+            "node": "Merge AI1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge AI1": {
+      "main": [
+        [
+          {
+            "node": "Needs Miles?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Miles?1": {
+      "main": [
+        [
+          {
+            "node": "Demo Maps?1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Miles1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Demo Maps?1": {
+      "main": [
+        [
+          {
+            "node": "Maps (Simulated)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Maps: Miles1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Maps (Simulated)1": {
+      "main": [
+        [
+          {
+            "node": "Read Miles1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Maps: Miles1": {
+      "main": [
+        [
+          {
+            "node": "Read Miles1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Miles1": {
+      "main": [
+        [
+          {
+            "node": "Merge Miles1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Miles1": {
+      "main": [
+        [
+          {
+            "node": "Decide1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide1": {
+      "main": [
+        [
+          {
+            "node": "Demo Send?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Send?1": {
+      "main": [
+        [
+          {
+            "node": "Outbox (Simulated)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Email?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outbox (Simulated)1": {
+      "main": [
+        [
+          {
+            "node": "Commit1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Email?1": {
+      "main": [
+        [
+          {
+            "node": "Send One At A Time1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Row?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Send1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Message-ID1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Row?1": {
+      "main": [
+        [
+          {
+            "node": "Sheets: Add Load Row1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Out1",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Sheets: Add Load Row1": {
+      "main": [
+        [
+          {
+            "node": "Row Result1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row Result1": {
+      "main": [
+        [
+          {
+            "node": "Merge Out1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Out1": {
+      "main": [
+        [
+          {
+            "node": "Commit1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit1": {
+      "main": [
+        [
+          {
+            "node": "Run Report1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Label Handled?1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Report?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Label Handled?1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Labels1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Labels1": {
+      "main": [
+        [
+          {
+            "node": "Pick Label1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Label1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Label Handled1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Report?1": {
+      "main": [
+        [
+          {
+            "node": "Build Report Email1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report Email1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send One At A Time1": {
+      "main": [
+        [
+          {
+            "node": "Merge Out1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Thread It1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thread It1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Message-ID1": {
+      "main": [
+        [
+          {
+            "node": "Remember Thread1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember Thread1": {
+      "main": [
+        [
+          {
+            "node": "Send One At A Time1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "1e0a6bab-52c4-429f-8d31-b6e71aa140d2",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "FSAUAQHabWQBVTzc",
+  "tags": []
+}

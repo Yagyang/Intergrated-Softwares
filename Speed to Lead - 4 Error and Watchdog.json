@@ -1,0 +1,248 @@
+{
+  "name": "Speed to Lead - 4 Error and Watchdog",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5e1f4abf-0d68-487f-a2ed-da3046aea6f2",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst err = e.execution?.error || {};\nconst msg = String(err.message || 'Unknown fatal error').slice(0, 1200);\nconst lower = msg.toLowerCase();\n\nlet guidance = 'Open the execution, fix the root cause, then check stl_leads for anything stuck with next_action_at in the past.';\nif (lower.includes('econnrefused') || lower.includes('postgres')) {\n  guidance = 'Postgres unreachable. Leads are still arriving and being rejected — this is losing money right now.';\n} else if (lower.includes('credential') || lower.includes('unauthorized')) {\n  guidance = 'Credential failure. Re-authorise the affected connection.';\n} else if (lower.includes('timeout')) {\n  guidance = 'Execution timed out. Check the cadence tick LIMIT and the Twilio pacing wait.';\n}\n\nreturn [{ json: {\n  workflow: e.workflow?.name || 'unknown',\n  stage: e.execution?.lastNodeExecuted || 'unknown',\n  message: msg,\n  guidance,\n  url: e.execution?.url || '',\n  stack: String(err.stack || '').slice(0, 1500)\n}}];"
+      },
+      "id": "181ddcaa-c5cc-459e-90c6-93cf869c79a8",
+      "name": "Normalise Crash",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@youragency.com",
+        "subject": "=[STL FATAL] {{ $json.workflow }} crashed at '{{ $json.stage }}'",
+        "message": "=<div style=\"font-family:-apple-system,Segoe UI,Arial,sans-serif\"><h2 style=\"color:#b91c1c;margin:0 0 6px\">Speed-to-lead workflow crashed</h2><p><strong>Node:</strong> {{ $json.stage }}</p><p style=\"background:#fef2f2;border-left:3px solid #dc2626;padding:10px 14px;font-family:monospace;font-size:12px\">{{ $json.message }}</p><p><strong>Action:</strong> {{ $json.guidance }}</p><p><a href=\"{{ $json.url }}\">Open execution</a></p><pre style=\"font-size:11px;color:#6b7280\">{{ $json.stack }}</pre></div>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "eb0d026a-0a10-406d-9bd9-2e97f8e0455a",
+      "name": "Alert Fatal",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        448,
+        0
+      ],
+      "webhookId": "d7fa57f9-3898-4c48-b334-9861a33e46db"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "0f00b98d-1fa0-4b04-85f7-109a5bca874f",
+      "name": "Watchdog Every 15m",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Anything whose lease expired and never advanced is stalled.\n-- Also surfaces leads that were never touched at all — the worst failure mode,\n-- because nobody notices a lead that silently did not happen.\nSELECT\n  count(*) FILTER (WHERE next_action_at < now() - interval '10 minutes')          AS stalled,\n  count(*) FILTER (WHERE first_touch_at IS NULL\n                     AND received_at < now() - interval '10 minutes')             AS never_touched,\n  count(*) FILTER (WHERE received_at > now() - interval '1 hour')                 AS last_hour,\n  round(avg(extract(epoch FROM first_touch_at - received_at))\n        FILTER (WHERE received_at > now() - interval '24 hours'))                 AS avg_first_touch_seconds\nFROM stl_leads\nWHERE status IN ('new', 'contacted');",
+        "options": {}
+      },
+      "id": "3da74a43-e171-4497-b0e3-9ac466fdace5",
+      "name": "Check For Stalls",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        288
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "w1",
+              "leftValue": "={{ Number($json.stalled || 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "w2",
+              "leftValue": "={{ Number($json.never_touched || 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "2c9b839f-1fd0-44fc-b5da-cf11acf09ebe",
+      "name": "Anything Stuck?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@youragency.com",
+        "subject": "=[STL WATCHDOG] {{ $json.never_touched }} untouched, {{ $json.stalled }} stalled",
+        "message": "=<div style=\"font-family:-apple-system,Segoe UI,Arial,sans-serif\"><h2 style=\"margin:0 0 8px\">Speed-to-lead watchdog</h2><ul style=\"font-size:14px;line-height:1.7\"><li><strong>{{ $json.never_touched }}</strong> leads received over 10 minutes ago with no first touch</li><li><strong>{{ $json.stalled }}</strong> leads past their action lease</li><li>{{ $json.last_hour }} leads in the last hour</li><li>Average time to first touch (24h): <strong>{{ $json.avg_first_touch_seconds }}s</strong></li></ul><p style=\"font-size:13px;color:#6b7280\">Untouched leads are the expensive failure. Check the cadence tick is enabled and Postgres is reachable.</p></div>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "58eda5c0-a2b7-4bc6-be3b-3a6b830278a3",
+      "name": "Alert Watchdog",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        672,
+        208
+      ],
+      "webhookId": "683593a4-8662-4428-8882-3a7efe0b7ffe"
+    },
+    {
+      "parameters": {},
+      "id": "5257edd9-1010-4991-a91c-7a16760e8b9c",
+      "name": "All Clear",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        672,
+        368
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalise Crash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Crash": {
+      "main": [
+        [
+          {
+            "node": "Alert Fatal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watchdog Every 15m": {
+      "main": [
+        [
+          {
+            "node": "Check For Stalls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check For Stalls": {
+      "main": [
+        [
+          {
+            "node": "Anything Stuck?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Stuck?": {
+      "main": [
+        [
+          {
+            "node": "Alert Watchdog",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "All Clear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "42cd74a2-ec57-45d8-8838-8742e27b492b",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "KznEroIP6ANFB12A",
+  "tags": [
+    {
+      "updatedAt": "2026-08-07T13:31:16.250Z",
+      "createdAt": "2026-08-07T13:31:16.250Z",
+      "id": "5MRxgqEd2WYxjNh8",
+      "name": "production"
+    },
+    {
+      "updatedAt": "2026-08-07T14:29:42.293Z",
+      "createdAt": "2026-08-07T14:29:42.293Z",
+      "id": "ICQYeQBVeTEQehFj",
+      "name": "speed-to-lead"
+    }
+  ]
+}

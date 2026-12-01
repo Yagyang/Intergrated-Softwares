@@ -1,0 +1,975 @@
+{
+  "name": "Sales Prospecting Agent — ZoomInfo → Salesforce → AI → Outlook",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "7afbcb83-c11f-4a08-b4e2-242305b545d4",
+      "name": "Weekday 7am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        176,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "daily_cap",
+              "value": 25,
+              "type": "number"
+            },
+            {
+              "id": "c2",
+              "name": "contact_cooldown_days",
+              "value": 90,
+              "type": "number"
+            },
+            {
+              "id": "c3",
+              "name": "account_cooldown_days",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "c4",
+              "name": "industries",
+              "value": "Manufacturing,Logistics,Construction",
+              "type": "string"
+            },
+            {
+              "id": "c5",
+              "name": "titles",
+              "value": "VP Operations,Director of Operations,COO,Head of Supply Chain",
+              "type": "string"
+            },
+            {
+              "id": "c6",
+              "name": "revenue_min",
+              "value": 10000000,
+              "type": "number"
+            },
+            {
+              "id": "c7",
+              "name": "employee_min",
+              "value": 50,
+              "type": "number"
+            },
+            {
+              "id": "c8",
+              "name": "geo",
+              "value": "US,CA",
+              "type": "string"
+            },
+            {
+              "id": "c9",
+              "name": "auto_send",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "73061bf3-9862-444f-a368-85f3847648a7",
+      "name": "ICP and rules",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        400,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.zoominfo.com/authenticate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"username\": \"ZOOMINFO_USER\",\n  \"password\": \"ZOOMINFO_PASSWORD\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "e9e4f90d-c99d-4d5e-a365-abaf601139a1",
+      "name": "ZoomInfo — token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        624,
+        928
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.zoominfo.com/search/contact",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.jwt }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"jobTitle\": \"{{ $('ICP and rules').first().json.titles }}\",\n  \"industryKeywords\": \"{{ $('ICP and rules').first().json.industries }}\",\n  \"revenueMin\": {{ $('ICP and rules').first().json.revenue_min }},\n  \"employeeCountMin\": {{ $('ICP and rules').first().json.employee_min }},\n  \"companyCountry\": \"{{ $('ICP and rules').first().json.geo }}\",\n  \"requiredFields\": \"email,companyWebsite\",\n  \"rpp\": 100,\n  \"page\": 1\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "7297a3a8-87b4-4ba5-a0b0-4a2aff65da53",
+      "name": "ZoomInfo — search contacts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        928
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One shape for everything downstream. The domain is the important field:\n// it is what Salesforce matching keys off, because company names never agree.\n\nconst rows = $json.data || $json.contacts || [];\nconst clean = s => String(s ?? '').trim();\nconst lower = s => clean(s).toLowerCase();\n\nconst domainOf = (site, email) => {\n  const fromSite = lower(site).replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];\n  if (fromSite) return fromSite;\n  const at = lower(email).split('@')[1];\n  return at || '';\n};\n\nconst FREE = ['gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com'];\n\nreturn rows.map(r => {\n  const email = lower(r.email);\n  const domain = domainOf(r.companyWebsite || r.company?.website, email);\n  return { json: {\n    zi_contact_id: clean(r.id || r.contactId),\n    first_name: clean(r.firstName),\n    last_name: clean(r.lastName),\n    full_name: `${clean(r.firstName)} ${clean(r.lastName)}`.trim(),\n    title: clean(r.jobTitle),\n    email,\n    company: clean(r.companyName || r.company?.name),\n    domain,\n    industry: clean(r.industry || r.company?.industry),\n    website: clean(r.companyWebsite || r.company?.website),\n    employees: Number(r.employeeCount || r.company?.employeeCount || 0),\n    revenue: Number(r.revenue || r.company?.revenue || 0),\n    city: clean(r.city || r.company?.city),\n    country: clean(r.country || r.company?.country),\n    description: clean(r.companyDescription || r.company?.description).slice(0, 900),\n    free_mail: FREE.includes(domain),\n    pulled_at: new Date().toISOString()\n  }};\n}).filter(i => i.json.email && i.json.domain && !i.json.free_mail);"
+      },
+      "id": "f06b447f-a6a2-4e5b-834e-4699048d0846",
+      "name": "Normalise prospects",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "04fc24e3-eba4-435a-9169-9205f934fa98",
+      "name": "One prospect at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1296,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=SELECT Id, Name, Website, Type, OwnerId, Owner.Name, LastActivityDate FROM Account WHERE Website LIKE '%{{ $json.domain }}%' OR Name = '{{ $json.company }}' LIMIT 5"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "6d308e6e-b4e8-4c45-8f49-bd97bc728271",
+      "name": "Salesforce — account?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        544
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=SELECT Id, Name, Email, OwnerId, Owner.Name, AccountId, LastActivityDate FROM Contact WHERE Email = '{{ $('One prospect at a time').item.json.email }}' LIMIT 1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "98bde982-959e-4cb8-9bea-54f8860e1b08",
+      "name": "Salesforce — contact?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        736
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=SELECT Id, Name, StageName, IsClosed, OwnerId, Owner.Name, AccountId FROM Opportunity WHERE Account.Website LIKE '%{{ $('One prospect at a time').item.json.domain }}%' AND IsClosed = false LIMIT 5"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "358713ae-4aff-48d0-b71e-13ea71498ac6",
+      "name": "Salesforce — open opportunity?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        928
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=SELECT Id, Subject, ActivityDate, WhoId, WhatId, OwnerId, Owner.Name FROM Task WHERE Who.Email = '{{ $('One prospect at a time').item.json.email }}' OR What.Name = '{{ $('One prospect at a time').item.json.company }}' ORDER BY ActivityDate DESC LIMIT 10"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "63b21df0-0987-4091-92e6-618690179352",
+      "name": "Salesforce — recent contact?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1520,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// THE ELIGIBILITY GATE\n// Ordered rules. First block wins. Every outcome carries a reason a\n// salesperson can read and argue with.\n\nconst p   = $('One prospect at a time').item.json;\nconst cfg = $('ICP and rules').first().json;\n\nconst recs = n => (n.records || []);\nconst accounts = recs($('Salesforce — account?').item.json);\nconst contacts = recs($('Salesforce — contact?').item.json);\nconst opps     = recs($('Salesforce — open opportunity?').item.json);\nconst tasks    = recs($('Salesforce — recent contact?').item.json);\n\nconst daysSince = d => {\n  const t = new Date(d);\n  return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);\n};\n\nconst account = accounts[0] || null;\nconst contact = contacts[0] || null;\nconst opp     = opps[0] || null;\n\nconst blocks = [];\n\n// 1. already a customer\nif (account && ['Customer','Customer - Direct','Customer - Channel'].includes(String(account.Type))) {\n  blocks.push({ rule: 'existing_customer', detail: `${account.Name} is an existing customer in Salesforce` });\n}\n\n// 2. live deal in flight\nif (opp) {\n  blocks.push({ rule: 'open_opportunity', detail: `open opportunity ${opp.Name} at stage ${opp.StageName}, owned by ${opp.Owner?.Name || 'another rep'}` });\n}\n\n// 3. someone else owns the account\nif (account && account.OwnerId && account.OwnerId !== 'MY_SALESFORCE_USER_ID') {\n  blocks.push({ rule: 'owned_by_another_rep', detail: `account owned by ${account.Owner?.Name || account.OwnerId}` });\n}\n\n// 4. the contact was worked recently, by anyone\nconst lastTask = tasks[0];\nif (lastTask) {\n  const d = daysSince(lastTask.ActivityDate);\n  if (d !== null && d < cfg.contact_cooldown_days) {\n    blocks.push({ rule: 'contact_cooldown', detail: `contacted ${d} days ago by ${lastTask.Owner?.Name || 'someone'}, cooldown is ${cfg.contact_cooldown_days}` });\n  }\n}\n\n// 5. the account was touched recently even if this person was not\nif (account && account.LastActivityDate) {\n  const d = daysSince(account.LastActivityDate);\n  if (d !== null && d < cfg.account_cooldown_days) {\n    blocks.push({ rule: 'account_cooldown', detail: `account touched ${d} days ago, cooldown is ${cfg.account_cooldown_days}` });\n  }\n}\n\n// 6. a Salesforce call failed. Silence is not permission.\nconst failed = ['Salesforce — account?','Salesforce — contact?','Salesforce — open opportunity?','Salesforce — recent contact?']\n  .filter(n => { const r = $(n).item.json; return !r || r.error || (r.records === undefined && !Array.isArray(r)); });\nif (failed.length) {\n  blocks.push({ rule: 'check_incomplete', detail: `could not complete: ${failed.join(', ')}` });\n}\n\nconst eligible = blocks.length === 0;\n\nreturn [{ json: {\n  ...p,\n  eligible,\n  block_rule: blocks[0]?.rule || null,\n  block_reason: blocks.map(b => b.detail).join(' · ') || null,\n  sf_account_id: account?.Id || null,\n  sf_contact_id: contact?.Id || null,\n  sf_account_owner: account?.Owner?.Name || null,\n  checked_at: new Date().toISOString()\n}}];"
+      },
+      "id": "26ddaa7a-7953-4029-a366-54061e87c537",
+      "name": "Eligibility gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1744,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e1",
+              "leftValue": "={{ $json.eligible }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f02df963-9a0c-43bc-ad16-e139d6d89e12",
+      "name": "Eligible?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1968,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "AUDIT_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Suppressed",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "a239a300-21b8-4a80-b802-55ffddb186bd",
+      "name": "Log the suppression",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3888,
+        832
+      ],
+      "alwaysOutputData": true,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You write one cold email as a salesperson would. Not marketing copy.\n\nHard rules:\n- Under 90 words.\n- Reference one specific thing about their company from the information given. If nothing specific is available, say so by returning specific_fact as null.\n- No greeting fluff. No \"I hope this finds you well\". No \"I wanted to reach out\". No \"In today's landscape\". No \"revolutionise\", \"leverage\", \"seamless\", \"solutions\", \"synergy\".\n- No exclamation marks. No bullet points. No em dashes.\n- One question at the end that can be answered in a sentence.\n- Sign off with just a first name.\n- Subject line under 6 words, lowercase, no colon.\n\nReturn JSON only:\n{\"subject\": string, \"body\": string, \"specific_fact\": string or null}",
+              "role": "system"
+            },
+            {
+              "content": "=Contact: {{ $json.full_name }}, {{ $json.title }}\nCompany: {{ $json.company }} ({{ $json.industry }}, {{ $json.employees }} employees, {{ $json.city }})\nWhat they do: {{ $json.description }}\nWebsite: {{ $json.website }}\n\nWhat we do: OUR_CAPABILITIES_HERE\nSender first name: SENDER_FIRST_NAME"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "8dfcb432-6e13-4a57-a161-c6cce47222fa",
+      "name": "Write the email",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        2192,
+        1200
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cheap deterministic check on the model's output. Catches the generic\n// email before a salesperson has to read it.\n\nconst p = $('Eligibility gate').item.json;\nconst out = $json.message?.content || {};\nconst body = String(out.body || '');\nconst subject = String(out.subject || '');\n\nconst BANNED = ['hope this finds you well','wanted to reach out','circling back','touch base','in today', 'fast-paced','revolutionise','revolutionize','leverage','seamless','synergy','game-changer','cutting-edge','best-in-class','unlock','elevate','robust solution'];\n\nconst problems = [];\nconst low = body.toLowerCase();\n\nfor (const w of BANNED) if (low.includes(w)) problems.push(`banned phrase: ${w}`);\nif (!out.specific_fact) problems.push('no specific fact about the company, so it is a template');\nif (body.split(/\\s+/).length > 110) problems.push('too long');\nif (!body.includes('?')) problems.push('no question to reply to');\nif ((body.match(/!/g) || []).length) problems.push('exclamation marks');\nif (subject.split(/\\s+/).length > 6) problems.push('subject too long');\nif (!low.includes(String(p.company).toLowerCase().split(' ')[0].toLowerCase())) problems.push('does not mention the company');\n\nreturn [{ json: {\n  ...p,\n  subject,\n  body,\n  specific_fact: out.specific_fact || null,\n  quality_ok: problems.length === 0,\n  quality_notes: problems.join(' · ') || 'passed'\n}}];"
+      },
+      "id": "2797710b-fc9a-4f5e-829c-35d573d9b89b",
+      "name": "Check it does not read as AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2544,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=SELECT Id, OwnerId, Type FROM Account WHERE Website LIKE '%{{ $json.domain }}%' LIMIT 1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "2be39af0-32f6-4e23-87ec-f5768965b260",
+      "name": "Re-check right before drafting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2768,
+        1264
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The batch started an hour ago. Someone may have claimed this account since.\nconst p = $('Check it does not read as AI').item.json;\nconst a = ($json.records || [])[0];\n\nlet stale = null;\nif (!$json.records) stale = 'could not re-verify against Salesforce';\nelse if (a && ['Customer','Customer - Direct','Customer - Channel'].includes(String(a.Type))) stale = 'became a customer since the batch started';\nelse if (a && a.OwnerId && a.OwnerId !== 'MY_SALESFORCE_USER_ID') stale = 'claimed by another rep since the batch started';\n\nreturn [{ json: { ...p, still_eligible: !stale, stale_reason: stale } }];"
+      },
+      "id": "ed7efdf9-d71b-475c-a86f-b2995cd0e5b1",
+      "name": "Still clear?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "r1",
+              "leftValue": "={{ $json.still_eligible }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7152453b-3ae2-4356-9823-e7347d1adf7e",
+      "name": "Draft or abandon?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3216,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GRAPH_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"subject\": {{ JSON.stringify($json.subject) }},\n  \"importance\": \"normal\",\n  \"body\": {\n    \"contentType\": \"Text\",\n    \"content\": {{ JSON.stringify($json.body + '\\n\\n---\\nWhy this prospect: ' + ($json.specific_fact || 'no specific fact found') + '\\nQuality check: ' + $json.quality_notes + '\\nSalesforce account: ' + ($json.sf_account_id || 'none, new logo')) }}\n  },\n  \"toRecipients\": [\n    { \"emailAddress\": { \"address\": {{ JSON.stringify($json.email) }} } }\n  ],\n  \"singleValueExtendedProperties\": [\n    { \"id\": \"String {00020329-0000-0000-C000-000000000046} Name ProspectingAgent\", \"value\": {{ JSON.stringify($json.zi_contact_id) }} }\n  ]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "d1c2a556-9e81-4d4e-bb36-e1a12d13c603",
+      "name": "Outlook — create draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3440,
+        1200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=SALESFORCE_INSTANCE/services/data/v60.0/sobjects/Task",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SALESFORCE_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"Subject\": {{ JSON.stringify('Prospecting email drafted: ' + $('Still clear?').item.json.subject) }},\n  \"Status\": \"In Progress\",\n  \"Priority\": \"Normal\",\n  \"ActivityDate\": \"{{ $now.toISODate() }}\",\n  \"WhoId\": \"{{ $('Still clear?').item.json.sf_contact_id }}\",\n  \"WhatId\": \"{{ $('Still clear?').item.json.sf_account_id }}\",\n  \"Description\": {{ JSON.stringify($('Still clear?').item.json.body) }},\n  \"Type\": \"Email\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "6c653085-461f-45c5-b1cd-eb2151ae968e",
+      "name": "Salesforce — log the activity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3664,
+        1120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "AUDIT_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Drafted",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "5041d99f-6d3a-4991-a6dc-a30db2c36ae4",
+      "name": "Log the draft",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3888,
+        1120
+      ],
+      "alwaysOutputData": true,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "AUDIT_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Suppressed",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "5b4b8c5f-adaa-4e05-a2ba-6c5e58481212",
+      "name": "Log the late block",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3888,
+        1408
+      ],
+      "alwaysOutputData": true,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "amount": 4
+      },
+      "id": "4748d45d-e562-4304-818a-576a2998dae9",
+      "name": "Pace the batch",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4112,
+        1200
+      ],
+      "webhookId": "prospect-pace"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Weekday 7am": {
+      "main": [
+        [
+          {
+            "node": "ICP and rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ICP and rules": {
+      "main": [
+        [
+          {
+            "node": "ZoomInfo — token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ZoomInfo — token": {
+      "main": [
+        [
+          {
+            "node": "ZoomInfo — search contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ZoomInfo — search contacts": {
+      "main": [
+        [
+          {
+            "node": "Normalise prospects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise prospects": {
+      "main": [
+        [
+          {
+            "node": "One prospect at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One prospect at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Salesforce — account?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Salesforce — contact?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Salesforce — open opportunity?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Salesforce — recent contact?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salesforce — recent contact?": {
+      "main": [
+        [
+          {
+            "node": "Eligibility gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligibility gate": {
+      "main": [
+        [
+          {
+            "node": "Eligible?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligible?": {
+      "main": [
+        [
+          {
+            "node": "Write the email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log the suppression",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the suppression": {
+      "main": [
+        [
+          {
+            "node": "Pace the batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the email": {
+      "main": [
+        [
+          {
+            "node": "Check it does not read as AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pace the batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check it does not read as AI": {
+      "main": [
+        [
+          {
+            "node": "Re-check right before drafting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-check right before drafting": {
+      "main": [
+        [
+          {
+            "node": "Still clear?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still clear?": {
+      "main": [
+        [
+          {
+            "node": "Draft or abandon?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft or abandon?": {
+      "main": [
+        [
+          {
+            "node": "Outlook — create draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log the late block",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outlook — create draft": {
+      "main": [
+        [
+          {
+            "node": "Salesforce — log the activity",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pace the batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salesforce — log the activity": {
+      "main": [
+        [
+          {
+            "node": "Log the draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the draft": {
+      "main": [
+        [
+          {
+            "node": "Pace the batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log the late block": {
+      "main": [
+        [
+          {
+            "node": "Pace the batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace the batch": {
+      "main": [
+        [
+          {
+            "node": "One prospect at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "f8aa25b1-b578-4073-b2a1-33864fbc9200",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "U5169rkuyaNlI7W5",
+  "tags": []
+}

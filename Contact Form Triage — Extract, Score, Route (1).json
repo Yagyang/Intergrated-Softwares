@@ -1,0 +1,782 @@
+{
+  "name": "Contact Form Triage — Extract, Score, Route",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contact-form",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "243281af-f3e9-4204-8b3b-1cc6c28e37a8",
+      "name": "Form submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        384,
+        768
+      ],
+      "webhookId": "contact-form"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "3aa4fae8-2d67-478c-a81f-b04c0345c1bf",
+      "name": "Answer the form",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        608,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Capture the raw submission before anything touches it. If every later step\n// fails, this is still enough to answer the enquiry by hand.\n\nconst clean = s => String(s == null ? '' : s).trim();\nconst lower = s => clean(s).toLowerCase();\n\nreturn $input.all().map(item => {\n  const b = item.json.body || item.json;\n\n  const message = clean(b.message || b.enquiry || b.comments || b.body);\n\n  return { json: {\n    submission_id: 'S-' + Date.now().toString(36).toUpperCase(),\n    received_at: new Date().toISOString(),\n    raw_name: clean(b.name || [b.first_name, b.last_name].filter(Boolean).join(' ')),\n    raw_email: lower(b.email),\n    raw_company: clean(b.company || b.organisation || b.organization),\n    raw_message: message.slice(0, 6000),\n    page: clean(b.page || b.source_url),\n    // a submission with no message cannot be scored, only logged\n    has_message: message.length > 10\n  }};\n});"
+      },
+      "id": "845e3819-9d23-4a8a-a9c8-e66ec9fe547c",
+      "name": "Capture the submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// THE MALFORMED JSON CASE\n//\n// Four steps, in order, and the submission survives all four failing.\n//   1. JSON mode is on in the model call, so prose is already unlikely.\n//   2. Parse. If the model wrapped it in fences or added a sentence first,\n//      strip and parse again.\n//   3. If that fails, pull the first balanced {...} out of the response.\n//   4. If that fails the row is still written, with status parse_failed, the\n//      raw response attached and the original message untouched.\n//\n// The one thing that never happens is a submission disappearing.\n\nconst subs = $('Capture the submission').all().map(i => i.json);\nconst outs = $input.all();\nconst results = [];\n\nconst asText = v => typeof v === 'string' ? v : JSON.stringify(v == null ? '' : v);\n\nouts.forEach((item, idx) => {\n  const sub = subs[idx] || subs[0] || {};\n  const raw = item.json.message && item.json.message.content;\n\n  const attempts = [];\n  let parsed = null;\n\n  if (raw && typeof raw === 'object') {\n    parsed = raw;\n    attempts.push('object returned directly');\n  } else {\n    const text = asText(raw);\n    try {\n      parsed = JSON.parse(text);\n      attempts.push('parsed as given');\n    } catch (e) {\n      attempts.push('direct parse failed');\n      const stripped = text.replace(/^[\\s\\S]*?```(?:json)?/i, '').replace(/```[\\s\\S]*$/, '').trim();\n      try {\n        parsed = JSON.parse(stripped);\n        attempts.push('parsed after stripping fences');\n      } catch (e2) {\n        attempts.push('fence strip failed');\n        const start = text.indexOf('{');\n        if (start !== -1) {\n          let depth = 0;\n          for (let i = start; i < text.length; i++) {\n            if (text[i] === '{') depth++;\n            if (text[i] === '}') depth--;\n            if (depth === 0) {\n              try {\n                parsed = JSON.parse(text.slice(start, i + 1));\n                attempts.push('recovered a balanced object');\n              } catch (e3) {\n                attempts.push('balanced object was not valid json');\n              }\n              break;\n            }\n          }\n        }\n      }\n    }\n  }\n\n  // validate the shape, not just that it parsed\n  const num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };\n  let priority = parsed ? num(parsed.priority) : null;\n  if (priority !== null) priority = Math.min(5, Math.max(1, Math.round(priority)));\n\n  if (!parsed || priority === null) {\n    results.push({ json: {\n      ...sub,\n      status: 'parse_failed',\n      priority: '',\n      name: sub.raw_name,\n      company: sub.raw_company,\n      asking_for: '',\n      reason: 'the model returned something that could not be read, the message is untouched below',\n      parse_attempts: attempts.join(' then '),\n      model_raw: asText(raw).slice(0, 2000)\n    }});\n    return;\n  }\n\n  results.push({ json: {\n    ...sub,\n    status: 'ok',\n    name: String(parsed.name || sub.raw_name || '').slice(0, 120),\n    company: String(parsed.company || sub.raw_company || '').slice(0, 120),\n    asking_for: String(parsed.asking_for || '').slice(0, 200),\n    priority,\n    reason: String(parsed.reason || '').slice(0, 300),\n    parse_attempts: attempts.join(' then '),\n    model_raw: ''\n  }});\n});\n\nconsole.log(JSON.stringify({ in: outs.length, out: results.length,\n  statuses: results.map(r => r.json.status + ' ' + r.json.priority) }));\n\nreturn results;"
+      },
+      "id": "74f67d86-4a1e-4c1d-b2ed-5adfa050b8c6",
+      "name": "Parse, or fail loudly",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The model call failed after its retries. The submission is not lost, it\n// just arrives unscored with the reason attached.\nconst subs = $('Capture the submission').all().map(i => i.json);\n\nreturn $input.all().map((item, idx) => {\n  const sub = subs[idx] || subs[0] || {};\n  const err = String(item.json.error?.message || item.json.message || 'the model could not be reached').slice(0, 400);\n  return { json: {\n    ...sub,\n    status: 'llm_failed',\n    priority: '',\n    name: sub.raw_name,\n    company: sub.raw_company,\n    asking_for: '',\n    reason: err,\n    parse_attempts: 'the call never returned',\n    model_raw: ''\n  }};\n});"
+      },
+      "id": "77bd07a5-52b7-4a23-ab51-fc7c6958c619",
+      "name": "Model unreachable",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4",
+          "mode": "list",
+          "cachedResultName": "submissions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "sub",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "submission_id",
+              "displayName": "submission_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "raw_name",
+              "displayName": "raw_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "raw_email",
+              "displayName": "raw_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "raw_company",
+              "displayName": "raw_company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "raw_message",
+              "displayName": "raw_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "page",
+              "displayName": "page",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "has_message",
+              "displayName": "has_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "asking_for",
+              "displayName": "asking_for",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "parse_attempts",
+              "displayName": "parse_attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "model_raw",
+              "displayName": "model_raw",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "2ae9cecb-0f24-428a-91a0-7211986dcff0",
+      "name": "Append to the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1632,
+        864
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.priority }}",
+                    "rightValue": 4,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    },
+                    "id": "ddfe868f-6c09-4fba-b2f4-a05f8ff71efc"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "hot"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "ok",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notEquals"
+                    },
+                    "id": "da47d2d6-c128-4456-822e-9b3de69c6adc"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "broken"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "03d2fcd0-9b75-41c6-95e3-075784019f67",
+      "name": "Worth interrupting you?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1856,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4",
+          "mode": "list",
+          "cachedResultName": "submissions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1055653653,
+          "mode": "list",
+          "cachedResultName": "alerts",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit#gid=1055653653"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "1bae15c8-7571-4528-a9f8-3722dca0baed",
+      "name": "Write to alerts tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        768
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4",
+          "mode": "list",
+          "cachedResultName": "submissions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "failures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "25060dfc-e1c9-4bef-96e3-3975783f919e",
+      "name": "Write to failures tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        960
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "edc0c3e0-e979-42cb-8315-9162a252f122",
+      "name": "Run the test cases",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        384,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Six submissions covering every branch. Run this and check the sheet and Slack.\nreturn [\n  // clear 5: budget and deadline named\n  { json: { body: { name:'Dana Whitfield', email:'dana@northgate.co.uk', company:'Northgate Group', message:'We need help restructuring our ops reporting before the year end audit in November. Budget is around 15k. Can you take something like this on?' } } },\n  // clear 4: scope and intent, no budget\n  { json: { body: { name:'Sam Okafor', email:'sam@verity.io', company:'Verity', message:'Looking for someone to review our supplier onboarding process and tell us where it is leaking time. Who would be the right person to speak to?' } } },\n  // 3: real but vague\n  { json: { body: { name:'Priya Nair', email:'priya@gmail.com', company:'', message:'Hi, wondering what you charge for consulting work.' } } },\n  // 1: obvious spam\n  { json: { body: { name:'Growth Team', email:'seo@rankfast.biz', company:'RankFast', message:'We can get your website to page one of Google in 30 days, guaranteed. Reply for a free audit.' } } },\n  // empty message, cannot be scored\n  { json: { body: { name:'', email:'nobody@example.com', company:'', message:'' } } },\n  // the case you were burned by: the form sends something odd\n  { json: { body: { name:'Tom Bell', email:'tom@ashlyn.com', company:'Ashlyn', message:'```json\\n{ \"note\": \"this is what a broken model response looks like\" }\\n```' } } }\n];"
+      },
+      "id": "0b87341d-8e14-403a-941f-fb878b83c854",
+      "name": "Six test submissions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        960
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f975aa07-41d7-476e-9efe-ad1b7e0a697b",
+      "name": "Something failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        384,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst msg = String(e.execution?.error?.message || 'unknown').slice(0, 600);\nconst low = msg.toLowerCase();\n\nlet advice = 'Open the execution and check the failing node.';\nif (low.includes('credential') || low.includes('unauthorized')) advice = 'Reauthorise the Google or OpenAI connection.';\nelse if (low.includes('quota') || low.includes('rate')) advice = 'API quota hit. It clears, but check how many submissions came in.';\nelse if (low.includes('timeout')) advice = 'Something was slow. Retry the execution.';\n\nreturn [{ json: {\n  workflow: e.workflow?.name || '',\n  node: e.execution?.lastNodeExecuted || '',\n  error_message: msg,\n  advice,\n  execution_url: e.execution?.url || ''\n}}];"
+      },
+      "id": "ad64b19a-81bf-44b1-9505-c66c2895f6b5",
+      "name": "Explain the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4",
+          "mode": "list",
+          "cachedResultName": "submissions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1081860904,
+          "mode": "list",
+          "cachedResultName": "errors",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1jM64dzgC81dxIJxl3fnEUyzmZid754Yxet5441rKkM4/edit#gid=1081860904"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "e127f259-bf58-49d9-94a8-ad99fc0436ba",
+      "name": "Write to errors tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        832,
+        1184
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You read a contact form submission for a small consulting firm and return structured data.\n\nReturn JSON only, no prose, no markdown fences:\n{\"name\":\"\",\"company\":\"\",\"asking_for\":\"\",\"priority\":1,\"reason\":\"\"}\n\nname and company: take from the form fields if present, otherwise from the message, otherwise empty string.\nasking_for: one short phrase, what they actually want.\npriority: 1 to 5.\n  5 = named budget, named deadline, or an existing client with a live problem\n  4 = clear scope and clear intent to buy\n  3 = a real enquiry, vague on scope or timing\n  2 = early stage, just looking\n  1 = spam, recruitment, or an offer to sell you something\nreason: one sentence, quoting the words that decided the score.",
+              "role": "system"
+            },
+            {
+              "content": "=From: {{ $json.raw_name }} at {{ $json.raw_company }} ({{ $json.raw_email }})\n\n{{ $json.raw_message }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "3ee17a61-bbc8-42f0-ab5e-1e3eda291f85",
+      "name": "Read and score it",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1056,
+        864
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "openAiApi": {
+          "id": "PvKiQ7QkoS3O66Dc",
+          "name": "OpenAI account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What would have gone to Slack, shaped for a tab you can scan.\nreturn $input.all().map(i => {\n  const j = i.json;\n  return { json: {\n    submission_id: j.submission_id,\n    flagged_at: new Date().toISOString(),\n    priority: j.priority,\n    name: j.name || j.raw_name,\n    company: j.company || j.raw_company,\n    email: j.raw_email,\n    asking_for: j.asking_for,\n    reason: j.reason,\n    message: String(j.raw_message || '').slice(0, 1000),\n    seen: 'no'\n  }};\n});"
+      },
+      "id": "5ddc38d6-7cf7-4eed-bbee-56cf64ce4652",
+      "name": "Shape the alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Anything that could not be scored, with the reason and the full message,\n// so an enquiry is never lost because the model misbehaved.\nreturn $input.all().map(i => {\n  const j = i.json;\n  return { json: {\n    submission_id: j.submission_id,\n    failed_at: new Date().toISOString(),\n    status: j.status,\n    name: j.raw_name,\n    email: j.raw_email,\n    company: j.raw_company,\n    reason: j.reason,\n    parse_attempts: j.parse_attempts,\n    model_raw: String(j.model_raw || '').slice(0, 1000),\n    message: String(j.raw_message || '').slice(0, 1000),\n    resolved: 'no'\n  }};\n});"
+      },
+      "id": "43bb915c-11b3-4622-8015-dc2f323e2b92",
+      "name": "Shape the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        960
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Form submitted": {
+      "main": [
+        [
+          {
+            "node": "Answer the form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the form": {
+      "main": [
+        [
+          {
+            "node": "Capture the submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture the submission": {
+      "main": [
+        [
+          {
+            "node": "Read and score it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse, or fail loudly": {
+      "main": [
+        [
+          {
+            "node": "Append to the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model unreachable": {
+      "main": [
+        [
+          {
+            "node": "Append to the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to the sheet": {
+      "main": [
+        [
+          {
+            "node": "Worth interrupting you?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Worth interrupting you?": {
+      "main": [
+        [
+          {
+            "node": "Shape the alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the test cases": {
+      "main": [
+        [
+          {
+            "node": "Six test submissions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Six test submissions": {
+      "main": [
+        [
+          {
+            "node": "Capture the submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something failed": {
+      "main": [
+        [
+          {
+            "node": "Explain the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain the failure": {
+      "main": [
+        [
+          {
+            "node": "Write to errors tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read and score it": {
+      "main": [
+        [
+          {
+            "node": "Parse, or fail loudly",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Model unreachable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape the alert": {
+      "main": [
+        [
+          {
+            "node": "Write to alerts tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape the failure": {
+      "main": [
+        [
+          {
+            "node": "Write to failures tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "467f2600-57ac-489a-a6e5-a6e0000ed14f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "kSrGJeEn31iKTasJ",
+  "tags": []
+}

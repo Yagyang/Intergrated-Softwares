@@ -1,0 +1,548 @@
+{
+  "name": "Marketer Ops - Four Automations (Demo)",
+  "nodes": [
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-6",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "options": {
+          "maxTokensToSample": 1500,
+          "temperature": 0.2
+        }
+      },
+      "id": "553f466f-dc71-4b04-90d0-44bd83f82540",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        3760,
+        160
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "dTp6rgpPjxTaG9KM",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "9b968bbe-280a-452d-a314-91c41e80ffb8",
+      "name": "Run Demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        3232,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { text: \"um so basically I was thinking like we should maybe push the launch to like next week because uh the assets aren't ready yet and also I think Sarah said the landing page copy still needs like one more pass so yeah\" } }];"
+      },
+      "id": "8ae40ec6-cd47-4b21-abd2-5221daa224e6",
+      "name": "Sample Dictation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You tighten dictated text. Keep the meaning and the person's voice. Remove filler, repetition and false starts. Fix grammar only where it blocks reading. Do not add anything. No em dashes. Return only the cleaned text."
+            }
+          ]
+        }
+      },
+      "id": "e1fbcc9d-d58d-436e-b24b-988187fdcfb2",
+      "name": "Clean Dictation",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        3680,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { cleaned: ($json.text || '').trim() } }];"
+      },
+      "id": "b57853e0-bc34-4db4-bcf2-02b2a5e126d7",
+      "name": "Cleaned Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4096,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { id: \"m1\", from: \"billing@notion.so\", subject: \"Your Notion invoice for August\", attachments: [\"Notion_INV-2026-08-2231.pdf\"] } },\n  { json: { id: \"m2\", from: \"no-reply@figma.com\", subject: \"Receipt: Figma Professional\", attachments: [\"Figma_receipt_88213.pdf\", \"terms.txt\"] } },\n  { json: { id: \"m3\", from: \"ap@freelancer-studio.co\", subject: \"Invoice #0417 - August design work\", attachments: [\"Invoice_0417.pdf\"] } }\n];"
+      },
+      "id": "ca868ea2-f669-4e6f-ba9e-5e7ee5241614",
+      "name": "Sample Invoice Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) for (const f of item.json.attachments || [])\n  if (f.toLowerCase().endsWith('.pdf')) out.push({ json: { fileName: f, from: item.json.from, subject: item.json.subject, messageId: item.json.id } });\nreturn out;"
+      },
+      "id": "3e50c84e-36fa-4cd0-b9e1-f421e8f67745",
+      "name": "Split PDF Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3744,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const id = 'drv_' + Math.random().toString(36).slice(2, 10);\nreturn [{ json: { fileName: $json.fileName, from: $json.from, uploaded_to: \"Drive / Finance / Invoices 2026\", drive_link: `https://drive.google.com/file/d/${id}/view`, email_labelled: \"invoiced\" } }];"
+      },
+      "id": "0a162efc-dbe8-4dba-b656-ed85fda2cdc6",
+      "name": "Upload to Drive",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4096,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { source: \"slack\", from: \"Sam Okafor\", channel: \"marketing\", text: \"@you can you send over the Q3 deck before the 3pm? Need to add the pipeline slide\", permalink: \"https://acme.slack.com/archives/C01/p1725270001\" } },\n  { json: { source: \"slack\", from: \"Priya Nair\", channel: \"dm\", text: \"hey are we still on for the webinar dry run thursday\", permalink: \"https://acme.slack.com/archives/D02/p1725270002\" } },\n  { json: { source: \"slack\", from: \"Tom Bell\", channel: \"design\", text: \"@you landing page v3 is up for review, mainly the hero section\", permalink: \"https://acme.slack.com/archives/C03/p1725270003\" } }\n];"
+      },
+      "id": "351e6da7-f08a-4d96-9c12-acaad247469c",
+      "name": "Sample Slack Mentions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { source: \"email\", from: \"lena@partnerco.com\", subject: \"Co-marketing proposal - next steps\", snippet: \"Following up on our call, attached the draft one-pager. Could you review by Friday?\", threadId: \"18f2a1c9e\" } },\n  { json: { source: \"email\", from: \"james@agencyx.io\", subject: \"Re: Paid social budget Sept\", snippet: \"We need sign-off on the revised spend by EOD tomorrow to keep the flight dates.\", threadId: \"18f2a1d02\" } }\n];"
+      },
+      "id": "43165857-81a8-44f1-a85c-4a80846bc130",
+      "name": "Sample Work Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        704
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "be25d841-a5eb-463a-a0e2-3f3bef2f383c",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        3744,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst lines = items.map(m => {\n  const isSlack = m.source === 'slack' || !!m.permalink;\n  if (isSlack) return `- [Slack] ${m.from || m.username || m.user || 'someone'} in #${m.channel && m.channel.name ? m.channel.name : (m.channel || 'dm')}: ${(m.text || '').slice(0, 300)}\\n  ${m.permalink || ''}`;\n  const h = m.headers || {};\n  return `- [Email] ${m.from || h.from || 'unknown'}: ${m.subject || h.subject || '(no subject)'} — ${(m.snippet || '').slice(0, 200)}\\n  https://mail.google.com/mail/u/0/#inbox/${m.threadId || m.id}`;\n});\nreturn [{ json: { text: lines.join('\\n') || 'No messages in this window.', count: items.length } }];"
+      },
+      "id": "eb0bf2fd-6df5-41ee-b7b9-288f48bab4b9",
+      "name": "Combine Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4096,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You write a short digest for a busy marketer. For each item: who reached out and what they want, one line, then the link exactly as given on the next line. Slack first, then email. Plain text, no headers, no preamble. If there are no items say so in one line."
+            }
+          ]
+        }
+      },
+      "id": "92c738bd-7e85-42d2-bdf2-34f3d1726ce9",
+      "name": "Write Digest",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        4384,
+        608
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });\nreturn [{ json: { text: `Digest ${when}\\n\\n${($json.text || '').trim()}` } }];"
+      },
+      "id": "a39aeecc-6597-486a-8edb-fe795414f3a2",
+      "name": "Format Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4736,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { sent_to: \"Slack DM (you)\", message: $json.text } }];"
+      },
+      "id": "c1e0706e-d611-4723-b16e-be08f4ff1d43",
+      "name": "DM Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4960,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { name: \"Notes - Weekly marketing sync - 2 Sep 2026\", content: `Attendees: You, Sam Okafor, Priya Nair, Tom Bell\nSummary: Team reviewed Q3 pipeline. Paid social is 12% under target, organic is ahead. Agreed to move launch to 15 Sep because landing page and assets are not ready. Priya to run webinar dry run Thursday. Tom to finish hero section by Wednesday. Sam needs the pipeline slide for the exec deck. Budget sign-off for September paid social still pending from finance.\nAction items: Tom - hero v3 by Wed. Priya - dry run Thu 2pm. You - pipeline slide to Sam by 3pm. You - chase finance on Sept budget.\nNext meeting: Tue 9 Sep.` } }];"
+      },
+      "id": "1fd49fdf-9a4c-4004-a353-9f9f07a83b78",
+      "name": "Sample Meet Notes Doc",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3456,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { content: $json.content || $json.text || JSON.stringify($json).slice(0, 8000) } }];"
+      },
+      "id": "5c33abcd-d459-4d9b-a1ec-feb9735ed6fa",
+      "name": "Read Doc Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3744,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.content }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Write a meeting recap in this exact structure: one line on purpose, three to five bullets of decisions, bullets of action items with owner in brackets, one line on next step. Plain text. No em dashes. No preamble."
+            }
+          ]
+        }
+      },
+      "id": "f996a1ba-4eaa-4b03-989a-d1f8a4f41319",
+      "name": "Write Recap",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        4032,
+        896
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { text: `Recap ready. Forward to #marketing or a person.\\n\\n${($json.text || '').trim()}` } }];"
+      },
+      "id": "38eeb5b5-8673-45a3-a44c-fdecbd1d3289",
+      "name": "Format Recap",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4448,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { sent_to: \"Slack DM (you)\", message: $json.text } }];"
+      },
+      "id": "3235fdb0-a195-4656-9869-ae6d03edbba4",
+      "name": "DM Recap",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4960,
+        896
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Clean Dictation",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Write Digest",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Write Recap",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Demo": {
+      "main": [
+        [
+          {
+            "node": "Sample Dictation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Sample Invoice Emails",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Sample Slack Mentions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Sample Work Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Sample Meet Notes Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Dictation": {
+      "main": [
+        [
+          {
+            "node": "Clean Dictation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Dictation": {
+      "main": [
+        [
+          {
+            "node": "Cleaned Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Invoice Emails": {
+      "main": [
+        [
+          {
+            "node": "Split PDF Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split PDF Attachments": {
+      "main": [
+        [
+          {
+            "node": "Upload to Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Slack Mentions": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Work Email": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Combine Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Items": {
+      "main": [
+        [
+          {
+            "node": "Write Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Digest": {
+      "main": [
+        [
+          {
+            "node": "Format Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Digest": {
+      "main": [
+        [
+          {
+            "node": "DM Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Meet Notes Doc": {
+      "main": [
+        [
+          {
+            "node": "Read Doc Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Doc Text": {
+      "main": [
+        [
+          {
+            "node": "Write Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Recap": {
+      "main": [
+        [
+          {
+            "node": "Format Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Recap": {
+      "main": [
+        [
+          {
+            "node": "DM Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "2d3b53b6-fb8e-4470-a2c0-d0ca97f78ba4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "OrK1ihN6RujMqFhT",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-02T16:37:19.977Z",
+      "createdAt": "2026-09-02T16:37:19.977Z",
+      "id": "hDTieULQShm58ggE",
+      "name": "ops-automation"
+    },
+    {
+      "updatedAt": "2026-09-02T16:37:19.939Z",
+      "createdAt": "2026-09-02T16:37:19.939Z",
+      "id": "oHP1JmcG3f77lPys",
+      "name": "upwork"
+    }
+  ]
+}

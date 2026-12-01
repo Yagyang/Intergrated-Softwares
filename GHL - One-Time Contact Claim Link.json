@@ -1,0 +1,350 @@
+{
+  "name": "GHL - One-Time Contact Claim Link",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "claim",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9f0fe7d7-7044-4c41-8df7-9a47962625e7",
+      "name": "Claim Link Clicked",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        144
+      ],
+      "webhookId": "ysynapse-claim-001"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// One-time contact claim link.\n//\n// The job is the check-and-set below. Naive code reads the row, checks\n// status, then writes. Between the read and the write a second click\n// slips through and the lead gets assigned twice.\n//\n// Production is one conditional update:\n//   UPDATE claims SET status='claimed', claimed_by=$1, claimed_at=now()\n//   WHERE token=$2 AND status='unclaimed'\n//   RETURNING *;\n// Zero rows back means somebody beat you to it. Never SELECT then UPDATE.\n// ---------------------------------------------------------------\n\nfunction page(title, body, sub) {\n  return `<!doctype html><meta name=viewport content=\"width=device-width,initial-scale=1\">\n<div style=\"font:16px/1.6 system-ui,-apple-system,sans-serif;max-width:34rem;margin:14vh auto;padding:0 1.5rem\">\n<h2 style=\"margin:0 0 .5rem;font-size:1.5rem\">${title}</h2>\n<p style=\"margin:0 0 1rem;color:#444\">${body}</p>\n${sub ? `<p style=\"margin:0;color:#888;font-size:14px\">${sub}</p>` : ''}\n</div>`;\n}\n\n// --- find the query params wherever n8n put them -------------------\nconst root = $json || {};\nlet q = root.query || root.params || root.body || {};\n\n// last resort: parse them off the raw url\nif (!q || Object.keys(q).length === 0) {\n  const raw = root.url || root.originalUrl || root.path || (root.headers && root.headers.referer) || '';\n  const qs = String(raw).split('?')[1];\n  if (qs) {\n    q = {};\n    for (const pair of qs.split('&')) {\n      const [k, v] = pair.split('=');\n      if (k) q[decodeURIComponent(k)] = decodeURIComponent((v || '').replace(/\\+/g, ' '));\n    }\n  }\n}\n\nconst headers = root.headers || {};\n\n// --- reset -------------------------------------------------------\nconst store = $getWorkflowStaticData('global');\n\nif (q.reset === '1' || q.reset === 1) {\n  delete store.claims;\n  return [{ json: { outcome: 'reset', debug_params: q,\n    html: page('Demo reset', 'The link is unclaimed again. Open the claim URL to start over.') } }];\n}\n\n// --- seed the demo lead on first run -----------------------------\nif (!store.claims) {\n  store.claims = {\n    demo123: {\n      token: 'demo123',\n      contact_id: 'ghl_8f2a91c4',\n      contact_name: 'Dana Whitfield',\n      contact_email: 'dana.whitfield@northgateroofing.com',\n      contact_phone: '+1 415 555 0188',\n      source: 'Google Ads - roof replacement',\n      teams_message_id: 'msg_7k21f9',\n      status: 'unclaimed',\n      claimed_by_name: null, claimed_by_upn: null, claimed_by_ghl: null, claimed_at: null\n    }\n  };\n}\n\n// --- prefetch guard ----------------------------------------------\n// Chromium browsers, Teams and Outlook all preview links before a human\n// clicks. On a one-time claim link that burns the claim. Anything marked\n// as a prefetch gets a preview page and never touches the record.\nconst purpose = String(headers['sec-purpose'] || headers['purpose'] || headers['x-purpose'] || '');\nif (purpose.includes('prefetch') || purpose.includes('preview')) {\n  return [{ json: { outcome: 'prefetch_ignored',\n    html: page('Claim this lead', 'Click the button on this page to claim.', 'Prefetch ignored, record untouched.') } }];\n}\n\n// --- who is clicking ---------------------------------------------\n// Demo takes the name off the URL so you can test two people.\n// Production takes it from SSO. Never trust a query string for identity.\nconst name = q.name || 'Sam Okafor';\nconst claimer = {\n  name,\n  upn: q.upn || name.toLowerCase().replace(/ /g, '.') + '@company.com',\n  ghl: q.user || 'ghl_u_' + name.split(' ')[0].toLowerCase()\n};\n\nconst token = q.t || q.token || 'demo123';   // demo falls back so a bare URL still works\nconst rec = store.claims[token];\n\nif (!rec) {\n  return [{ json: { outcome: 'invalid', debug_params: q,\n    html: page('Link not valid', 'This claim link does not exist or has expired.') } }];\n}\n\nif (rec.status !== 'unclaimed') {\n  return [{ json: {\n    outcome: 'already_claimed',\n    clicked_by: claimer.name,\n    contact_name: rec.contact_name,\n    ghl_action: 'none, contact untouched',\n    teams_action: 'none, no reply sent',\n    html: page('Already taken',\n               `${rec.contact_name} was claimed by ${rec.claimed_by_name}.`,\n               `Claimed at ${rec.claimed_at}`)\n  }}];\n}\n\n// --- check and set, one indivisible step -------------------------\nrec.status = 'claimed';\nrec.claimed_by_name = claimer.name;\nrec.claimed_by_upn = claimer.upn;\nrec.claimed_by_ghl = claimer.ghl;\nrec.claimed_at = new Date().toLocaleString('en-GB');\n\nreturn [{ json: {\n  outcome: 'claimed',\n  clicked_by: claimer.name,\n  contact_id: rec.contact_id,\n  contact_name: rec.contact_name,\n  ghl_action: `PUT /contacts/${rec.contact_id}  { assignedTo: \"${claimer.ghl}\" }`,\n  teams_action: `reply on ${rec.teams_message_id}: @${claimer.name} claimed ${rec.contact_name}.`,\n  mention: { mentionText: claimer.name, upn: claimer.upn },\n  html: page('Lead claimed',\n             `${rec.contact_name} is now assigned to you in GHL.`,\n             `Claimed at ${rec.claimed_at}`)\n}}];\n"
+      },
+      "id": "b3fe600a-c8c9-4349-8692-72c089991f45",
+      "name": "Claim Contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2048,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "450f6e50-5c69-4bc2-8f8f-1af6d4ad9eaf",
+      "name": "Show Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3104,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.outcome }}",
+                    "rightValue": "claimed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "claimed"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 1
+        }
+      },
+      "id": "444f865f-ee5a-4211-8fbf-3191362637f4",
+      "name": "Claimed?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2272,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ assignedTo: $json.mention ? $json.clicked_by : null }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b86f2dbe-d491-4019-9270-65a2fc75b586",
+      "name": "GHL: Assign Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2512,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contact_id }}/notes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: `Claimed from Teams by ${$json.clicked_by} at ${$json.claimed_at || ''}` }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "6cfa6980-fb5c-43f2-b805-59fc9f72cda4",
+      "name": "GHL: Add Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2704,
+        16
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.microsoft.com/v1.0/teams/REPLACE_TEAM_ID/channels/REPLACE_CHANNEL_ID/messages/{{ $json.teams_message_id }}/replies",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: { contentType: 'html', content: `<at id=\"0\">${$json.clicked_by}</at> claimed ${$json.contact_name}.` }, mentions: [{ id: 0, mentionText: $json.clicked_by, mentioned: { user: { userIdentityType: 'aadUser', id: 'REPLACE_AAD_USER_ID' } } }] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "1fa6dfa2-b97d-4d91-8232-b1cd42fcd72a",
+      "name": "Teams: Reply with @Mention",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2912,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Claims",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "contact_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "81cf837b-41b2-4637-af5d-fd6e5984fc7e",
+      "name": "Log Claim",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2704,
+        304
+      ],
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Claim Link Clicked": {
+      "main": [
+        [
+          {
+            "node": "Claim Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Contact": {
+      "main": [
+        [
+          {
+            "node": "Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claimed?": {
+      "main": [
+        [
+          {
+            "node": "GHL: Assign Contact",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Assign Contact": {
+      "main": [
+        [
+          {
+            "node": "GHL: Add Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Add Note": {
+      "main": [
+        [
+          {
+            "node": "Teams: Reply with @Mention",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teams: Reply with @Mention": {
+      "main": [
+        [
+          {
+            "node": "Show Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8e288dbc-f516-4f44-a020-0a556d36da65",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "jFdpDPJ0kzHnPqtx",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-06T19:41:13.590Z",
+      "createdAt": "2026-09-06T19:41:13.590Z",
+      "id": "O3EA3k37p89dSXjA",
+      "name": "teams"
+    },
+    {
+      "updatedAt": "2026-09-06T19:41:13.451Z",
+      "createdAt": "2026-09-06T19:41:13.451Z",
+      "id": "z1LR9E41SIvgbtFX",
+      "name": "ghl"
+    }
+  ]
+}

@@ -1,0 +1,462 @@
+{
+  "name": "Speed to Lead - 3 Reply and Claim",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stl/inbound/:client_id",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "39fd40a8-b565-44d6-a403-4ad82e6799e6",
+      "name": "Inbound SMS Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        128
+      ],
+      "webhookId": "stl-inbound",
+      "notes": "Point Twilio's 'A message comes in' webhook here."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Twilio posts form-encoded. Detect opt-out first — that is a legal obligation,\n// not a nice-to-have.\nconst b = $input.first().json.body || $input.first().json;\nconst from = String(b.From || '').trim();\nconst text = String(b.Body || '').trim();\nconst upper = text.toUpperCase().replace(/[^A-Z ]/g, '');\n\nconst OPT_OUT = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'OPTOUT'];\nconst isOptOut = OPT_OUT.includes(upper) || OPT_OUT.some(k => upper === k);\n\nreturn [{ json: {\n  from_phone: from,\n  message: text.slice(0, 1000),\n  is_opt_out: isOptOut,\n  message_sid: b.MessageSid || b.SmsSid || null,\n  client_id: $input.first().json.params?.client_id || $input.first().json.query?.client_id || null\n}}];"
+      },
+      "id": "21743b72-3ef3-452a-bab1-959e6a7388a2",
+      "name": "Parse Inbound SMS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "o1",
+              "leftValue": "={{ $json.is_opt_out }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8cfce68e-9669-4161-92cf-75cae90fe889",
+      "name": "Opt Out?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -224,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH sup AS (\n  INSERT INTO stl_suppression (client_id, phone, reason)\n  VALUES ($1, $2, 'sms_stop_keyword')\n  ON CONFLICT (client_id, phone) DO NOTHING\n  RETURNING 1\n)\nUPDATE stl_leads\n   SET status = 'dnc', next_action_at = NULL\n WHERE client_id = $1 AND phone = $2\n   AND status NOT IN ('booked', 'closed_won')\nRETURNING id, full_name;",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id, $json.from_phone] }}"
+        }
+      },
+      "id": "ba74d63d-1d7e-4d24-9b37-8b34368b915d",
+      "name": "Suppress Number",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput",
+      "notes": "Writes suppression AND kills every open lead for that number, in one transaction."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Most recent open lead for this number. Clearing next_action_at is what\n-- silences the follow-up ladder.\nWITH target AS (\n  SELECT id FROM stl_leads\n   WHERE client_id = $1 AND phone = $2\n     AND status IN ('new', 'contacted', 'engaged', 'claimed')\n   ORDER BY received_at DESC\n   LIMIT 1\n)\nUPDATE stl_leads l\n   SET status         = CASE WHEN l.status = 'claimed' THEN 'claimed' ELSE 'engaged' END,\n       replied_at     = COALESCE(l.replied_at, now()),\n       next_action_at = NULL\n  FROM target\n WHERE l.id = target.id\nRETURNING l.*,\n  (SELECT to_jsonb(c.*) - 'meta_app_secret' - 'meta_page_token' - 'webhook_secret'\n     FROM stl_clients c WHERE c.client_id = l.client_id) AS client_config;",
+        "options": {
+          "queryReplacement": "={{ [$json.client_id, $json.from_phone] }}"
+        }
+      },
+      "id": "aab3bf51-51c5-4f46-860f-f2ae2b30f690",
+      "name": "Mark Engaged",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        240
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $input.first().json;\nconst inbound = $('Parse Inbound SMS').first().json;\n\nif (!lead || !lead.id) {\n  return [{ json: { skip: true, reason: 'no_matching_lead' } }];\n}\n\nconst cfg = lead.client_config || {};\nconst rep = lead.assigned_rep || {};\nconst secs = Math.round((new Date(lead.replied_at || Date.now()) - new Date(lead.received_at)) / 1000);\n\nreturn [{ json: {\n  skip: !rep.phone,\n  to: rep.phone,\n  messaging_service_sid: cfg.twilio_messaging_service_sid,\n  body: `LEAD REPLIED (${Math.floor(secs / 60)}m after enquiry)\\n${lead.full_name || 'Unknown'} ${lead.phone}\\n\"${inbound.message}\"\\nFollow-ups are now paused. Call them.`,\n  lead_id: lead.id, client_id: lead.client_id\n}}];"
+      },
+      "id": "f2be29fd-6f1d-4476-8da9-d7f702a47d54",
+      "name": "Build Rep Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "n1",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "110d02f4-6d99-444d-a395-b1598e72260f",
+      "name": "Rep Reachable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/YOUR_TWILIO_ACCOUNT_SID/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "MessagingServiceSid",
+              "value": "={{ $json.messaging_service_sid }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.body }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "9d391031-5e4e-4079-8073-877ec1f53198",
+      "name": "Alert Rep Of Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "1fd29241-6984-4f01-8a35-b85477bb45b2",
+      "name": "No Rep To Alert",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        672,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/xml"
+              }
+            ]
+          }
+        }
+      },
+      "id": "45fa6cd2-2b21-4d98-a207-b7f54d2becd5",
+      "name": "Empty TwiML",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        240
+      ],
+      "notes": "Empty TwiML stops Twilio auto-replying on top of your rep."
+    },
+    {
+      "parameters": {
+        "path": "stl/claim",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7e81c634-b772-4025-9ced-fa2e32d8b317",
+      "name": "Claim Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        528
+      ],
+      "webhookId": "stl-claim",
+      "notes": "The tappable link in the rep alert SMS. One tap stops the escalation ladder."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE stl_leads\n   SET status         = 'claimed',\n       claimed_at     = COALESCE(claimed_at, now()),\n       next_action_at = NULL\n WHERE id = $1::bigint\n   AND claim_token = $2\n   AND status IN ('new', 'contacted', 'engaged')\nRETURNING id, full_name, phone, assigned_rep,\n          extract(epoch FROM claimed_at - received_at) AS seconds_to_claim;",
+        "options": {
+          "queryReplacement": "={{ [$json.query.lead, $json.query.t] }}"
+        }
+      },
+      "id": "cc15126c-73c1-4db6-9ae5-d39d230acdac",
+      "name": "Claim Lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -448,
+        528
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json && $json.id ? 'Claimed — ' + ($json.full_name || 'lead') + ' (' + ($json.phone || '') + '). Follow-ups stopped. Call them now.' : 'Already claimed, closed, or invalid link.' }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1be57c58-784a-4910-af04-bda008588ff6",
+      "name": "Claim Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -224,
+        528
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Inbound SMS Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Inbound SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Inbound SMS": {
+      "main": [
+        [
+          {
+            "node": "Opt Out?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Opt Out?": {
+      "main": [
+        [
+          {
+            "node": "Suppress Number",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Engaged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suppress Number": {
+      "main": [
+        [
+          {
+            "node": "Empty TwiML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Engaged": {
+      "main": [
+        [
+          {
+            "node": "Build Rep Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Rep Notice": {
+      "main": [
+        [
+          {
+            "node": "Rep Reachable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rep Reachable?": {
+      "main": [
+        [
+          {
+            "node": "Alert Rep Of Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Rep To Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Rep Of Reply": {
+      "main": [
+        [
+          {
+            "node": "Empty TwiML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Rep To Alert": {
+      "main": [
+        [
+          {
+            "node": "Empty TwiML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Webhook": {
+      "main": [
+        [
+          {
+            "node": "Claim Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Lead": {
+      "main": [
+        [
+          {
+            "node": "Claim Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "a75691c7-c890-4dfc-87bd-f3adead0e5ac",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "SoxC1Z1ObqqBC7wX",
+  "tags": [
+    {
+      "updatedAt": "2026-08-07T13:31:16.250Z",
+      "createdAt": "2026-08-07T13:31:16.250Z",
+      "id": "5MRxgqEd2WYxjNh8",
+      "name": "production"
+    },
+    {
+      "updatedAt": "2026-08-07T14:29:42.293Z",
+      "createdAt": "2026-08-07T14:29:42.293Z",
+      "id": "ICQYeQBVeTEQehFj",
+      "name": "speed-to-lead"
+    }
+  ]
+}

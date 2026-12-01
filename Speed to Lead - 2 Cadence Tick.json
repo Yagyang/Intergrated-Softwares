@@ -1,0 +1,514 @@
+{
+  "name": "Speed to Lead - 2 Cadence Tick",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "ea181536-50e2-47c0-a3a8-22e66a9e671e",
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -656,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Lease-based claim. SKIP LOCKED means overlapping ticks never double-send.\n-- Pushing next_action_at forward 5 min is the lease: if this tick dies\n-- mid-flight, the lead is retried in 5 minutes rather than lost or spammed.\nWITH due AS (\n  SELECT id\n    FROM stl_leads\n   WHERE status IN ('new', 'contacted')\n     AND next_action_at IS NOT NULL\n     AND next_action_at <= now()\n   ORDER BY next_action_at\n   LIMIT 25\n   FOR UPDATE SKIP LOCKED\n)\nUPDATE stl_leads l\n   SET next_action_at = now() + interval '5 minutes'\n  FROM due\n WHERE l.id = due.id\nRETURNING\n  l.*,\n  (SELECT to_jsonb(c.*) - 'meta_app_secret' - 'meta_page_token' - 'webhook_secret'\n     FROM stl_clients c WHERE c.client_id = l.client_id) AS client_config;",
+        "options": {}
+      },
+      "id": "ce67bf37-23cd-4c35-a4fd-9a91ee910463",
+      "name": "Claim Due Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -432,
+        192
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "25 per tick = 1,500/hour ceiling. Raise the LIMIT, not the tick rate."
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "ec9f5d43-681a-4043-b0a9-4dfc36c25ec4",
+      "name": "Loop Due Leads",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -208,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Works out what this lead needs right now. Re-reads state every tick, which\n// is what makes cancellation work without ever touching a running execution.\nconst lead = $input.first().json;\nconst cfg  = lead.client_config || {};\nconst tpl  = cfg.templates || {};\nconst cadence = (Array.isArray(cfg.cadence) ? cfg.cadence : [])\n                  .sort((a, b) => Number(a.step) - Number(b.step));\n\nconst rep = lead.assigned_rep || {};\nconst claimUrl = `${$env.STL_BASE_URL || 'https://n8n.youragency.com'}/webhook/stl/claim?lead=${lead.id}&t=${lead.claim_token}`;\n\nconst render = (key) => {\n  const vars = {\n    first_name:  lead.full_name ? String(lead.full_name).trim().split(/\\s+/)[0] : 'there',\n    full_name:   lead.full_name || 'Unknown',\n    phone:       lead.phone || '', email: lead.email || '',\n    campaign:    lead.campaign || 'your enquiry',\n    client_name: cfg.client_name || '',\n    rep_name:    rep.name || 'our team',\n    claim_url:   claimUrl\n  };\n  return String(tpl[key] || '').replace(/\\{\\{\\s*(\\w+)\\s*\\}\\}/g,\n    (_, k) => (vars[k] !== undefined ? vars[k] : ''));\n};\n\n// --- quiet hours ---------------------------------------------------------\nconst nowLocal = new Date(new Date().toLocaleString('en-US', { timeZone: cfg.timezone || 'Europe/London' }));\nconst mins = nowLocal.getHours() * 60 + nowLocal.getMinutes();\nconst toMins = (t) => { const [h, m] = String(t || '00:00').split(':').map(Number); return h * 60 + (m || 0); };\nconst qs = toMins(cfg.quiet_start || '21:00'), qe = toMins(cfg.quiet_end || '08:00');\nconst inQuiet = qs > qe ? (mins >= qs || mins < qe) : (mins >= qs && mins < qe);\nconst windowOpens = () => {\n  const o = new Date(nowLocal);\n  o.setHours(Math.floor(qe / 60), qe % 60, 0, 0);\n  if (mins >= qs) o.setDate(o.getDate() + 1);\n  return o.toISOString();\n};\n\nconst stop = (reason, status) => [{ json: {\n  lead_id: lead.id, client_id: lead.client_id, action: 'stop',\n  reason, new_status: status || lead.status, next_action_at: null, next_step: lead.sequence_step\n}}];\n\n// Step 0 with a pending SMS = a lead that arrived during quiet hours.\nlet step = Number(lead.sequence_step || 0);\nlet entry;\n\nif (step === 0) {\n  entry = { step: 0, channel: 'sms', target: 'lead', template: 'lead_instant_sms' };\n} else {\n  entry = cadence.find(c => Number(c.step) === step);\n}\n\nif (!entry) return stop('cadence_exhausted', 'closed_lost');\n\n// --- gates ---------------------------------------------------------------\nif (entry.channel === 'sms' && inQuiet) {\n  return [{ json: {\n    lead_id: lead.id, client_id: lead.client_id, action: 'defer',\n    reason: 'quiet_hours', next_action_at: windowOpens(), next_step: step\n  }}];\n}\n\nconst target = entry.target === 'lead' ? lead.phone\n             : entry.target === 'rep'  ? rep.phone\n             : cfg.manager_phone;\n\nconst emailTarget = entry.target === 'lead' ? lead.email : rep.email;\n\nconst missing = entry.channel === 'sms' ? !target : !emailTarget;\nif (missing) {\n  // No usable address for this step — skip it, do not stall the ladder.\n  const next = cadence.find(c => Number(c.step) === step + 1);\n  return [{ json: {\n    lead_id: lead.id, client_id: lead.client_id, action: 'skip',\n    reason: 'no_channel_address', next_step: step + 1,\n    next_action_at: next ? new Date(Date.now() + Number(next.delay_seconds) * 1000).toISOString() : null,\n    new_status: next ? lead.status : 'closed_lost'\n  }}];\n}\n\n// --- what fires next after this one --------------------------------------\nconst next = cadence.find(c => Number(c.step) === step + 1);\nconst nextAt = next\n  ? new Date(Date.now() + Number(next.delay_seconds) * 1000).toISOString()\n  : null;\n\nreturn [{ json: {\n  lead_id: lead.id,\n  client_id: lead.client_id,\n  action: entry.channel === 'sms' ? 'sms' : 'email',\n  target_type: entry.target,\n  to: target,\n  to_email: emailTarget,\n  messaging_service_sid: cfg.twilio_messaging_service_sid,\n  body: render(entry.template),\n  subject: render(entry.template + '_subject') || `${cfg.client_name || ''} — following up`,\n  next_step: step + 1,\n  next_action_at: nextAt,\n  new_status: next ? 'contacted' : 'closed_lost',\n  step_fired: step\n}}];"
+      },
+      "id": "89df00b7-8bbd-45c4-b69c-f939bafcca5e",
+      "name": "Resolve Next Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "sms",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "email",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "no_send"
+        }
+      },
+      "id": "24335daf-a42c-46ea-93f1-060a80c07ddd",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        240,
+        176
+      ],
+      "notes": "Third output handles defer / skip / stop - those only write state, they send nothing."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/YOUR_TWILIO_ACCOUNT_SID/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "MessagingServiceSid",
+              "value": "={{ $json.messaging_service_sid }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.body }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "9fb5647a-e9a7-4fec-8e8a-63bb90a79b62",
+      "name": "Send Cadence SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "ZXNo7X8qQlApASsp",
+          "name": "Unnamed credential"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.to_email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "89d57037-5c2a-4059-a06d-0cae94ef2b73",
+      "name": "Send Cadence Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        464,
+        192
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true,
+      "webhookId": "b4e5aada-49e9-42dd-9065-4d1547f34849",
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "c36b5994-de93-43fc-a6b5-a77735a831fa",
+      "name": "State Only",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        464,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Guarded write. If the lead was booked, claimed, replied to, or opted out\n-- while this tick was in flight, the WHERE clause blocks the update and the\n-- cadence stops on its own. No cancellation logic needed anywhere.\nUPDATE stl_leads\n   SET sequence_step  = $2,\n       next_action_at = $3::timestamptz,\n       status         = CASE WHEN status IN ('new','contacted') THEN $4 ELSE status END,\n       first_touch_at = COALESCE(first_touch_at, now())\n WHERE id = $1\n   AND status IN ('new', 'contacted')\nRETURNING id, status, sequence_step, next_action_at;",
+        "options": {
+          "queryReplacement": "={{ [$('Resolve Next Action').first().json.lead_id, $('Resolve Next Action').first().json.next_step, $('Resolve Next Action').first().json.next_action_at, $('Resolve Next Action').first().json.new_status] }}"
+        }
+      },
+      "id": "69a659a3-287f-4359-bdf3-9b1974f493a4",
+      "name": "Advance State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        688,
+        288
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "The WHERE status IN ('new','contacted') guard IS the cancellation mechanism."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO stl_events (lead_id, client_id, event, channel, target, status, provider_id)\nVALUES ($1, $2, $3, $4, $5, $6, $7);",
+        "options": {
+          "queryReplacement": "={{ (() => { const r = $('Resolve Next Action').first().json; let pid = null; try { pid = ($('Send Cadence SMS').first().json.body || {}).sid || null; } catch(e) {} return [r.lead_id, r.client_id, r.action === 'sms' || r.action === 'email' ? r.action + '_sent' : r.action, r.action, r.target_type || null, r.reason || 'ok', pid]; })() }}"
+        }
+      },
+      "id": "129bde76-5ffc-42f5-abb1-175fe2c9f6eb",
+      "name": "Log Tick Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        912,
+        288
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "IZhLTi6HOaks4yLm",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "amount": 1.2
+      },
+      "id": "830f49e7-e1c1-4463-a551-6e59c7aea40f",
+      "name": "Pace Sends",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1136,
+        464
+      ],
+      "webhookId": "stl-pace",
+      "notes": "1.2s gap. A single Twilio long code does roughly 1 msg/sec; a Messaging Service with a number pool lets you shorten this."
+    },
+    {
+      "parameters": {},
+      "id": "aac71b66-696f-4be3-9a48-d1bf8575896c",
+      "name": "Tick Complete",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        16,
+        0
+      ]
+    }
+  ],
+  "pinData": {
+    "Claim Due Leads": [
+      {
+        "json": {
+          "name": "First item",
+          "code": 1
+        }
+      },
+      {
+        "json": {
+          "name": "Second item",
+          "code": 2
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Every Minute": {
+      "main": [
+        [
+          {
+            "node": "Claim Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Due Leads": {
+      "main": [
+        [
+          {
+            "node": "Loop Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Due Leads": {
+      "main": [
+        [
+          {
+            "node": "Tick Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resolve Next Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Next Action": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Send Cadence SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Cadence Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "State Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Cadence SMS": {
+      "main": [
+        [
+          {
+            "node": "Advance State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Cadence Email": {
+      "main": [
+        [
+          {
+            "node": "Advance State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "State Only": {
+      "main": [
+        [
+          {
+            "node": "Advance State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advance State": {
+      "main": [
+        [
+          {
+            "node": "Log Tick Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Tick Event": {
+      "main": [
+        [
+          {
+            "node": "Pace Sends",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace Sends": {
+      "main": [
+        [
+          {
+            "node": "Loop Due Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "199659f0-aefd-46ed-a04d-2759aadaefaf",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "0Py8Opgf71wfn1Wl",
+  "tags": [
+    {
+      "updatedAt": "2026-08-07T13:31:16.250Z",
+      "createdAt": "2026-08-07T13:31:16.250Z",
+      "id": "5MRxgqEd2WYxjNh8",
+      "name": "production"
+    },
+    {
+      "updatedAt": "2026-08-07T14:29:42.293Z",
+      "createdAt": "2026-08-07T14:29:42.293Z",
+      "id": "ICQYeQBVeTEQehFj",
+      "name": "speed-to-lead"
+    }
+  ]
+}

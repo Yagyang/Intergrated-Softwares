@@ -1,0 +1,1151 @@
+{
+  "name": "Freight Broker - Carrier Invoice Reconciliation",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Freight broker carrier invoice reconciliation\n\nMatches every carrier invoice against the rate confirmation and the POD\nbefore payment is released.\n\n**Checks run**\n1. Linehaul matches the rate con\n2. Fuel surcharge matches\n3. Every accessorial was pre-authorised\n4. Accessorials are within their cap\n5. Detention rate matches what was agreed\n6. Detention hours are supported by POD arrival and departure times\n7. A POD exists at all\n8. Line items sum to the invoice total\n\n**Two ways in.** The Gmail branch is live. The Sample Data branch lets you\nrun the whole thing with no inbox connected - use it to demo.",
+        "height": 468,
+        "width": 620,
+        "color": 4
+      },
+      "id": "e0067b66-08a5-4d6d-a43e-b3c3f5a5f037",
+      "name": "Note 373",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -784,
+        -784
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment filename:pdf -label:reconciled"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "92937f18-65e6-453d-9d9e-bf65e871d4d2",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [
+        80,
+        256
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Turn each email attachment into one item carrying its binary key,\n// so the extractor runs once per document rather than once per email.\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const bin = item.binary || {};\n  for (const key of Object.keys(bin)) {\n    const b = bin[key];\n    const isPdf = (b.mimeType || '').includes('pdf')\n               || (b.fileName || '').toLowerCase().endsWith('.pdf');\n    if (!isPdf) continue;\n\n    out.push({\n      json: {\n        source_file: b.fileName || key,\n        email_subject: item.json.subject || '',\n        email_from: item.json.from || '',\n        received_at: item.json.date || new Date().toISOString(),\n        binary_key: key\n      },\n      binary: { [key]: b }\n    });\n  }\n}\n\nif (out.length === 0) {\n  return [];\n}\nreturn out;\n"
+      },
+      "id": "80a76220-7e49-47b4-a9c3-8fe0cf319c8e",
+      "name": "Split Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Build the Anthropic messages payload. The document goes in as base64.\n// One prompt handles classification and extraction so it is a single call\n// per document rather than two.\n\nconst SCHEMA_HINT = `\nReturn ONLY valid JSON, no markdown fences, no preamble.\n\nFirst decide doc_type, one of:\n  \"rate_confirmation\" | \"carrier_invoice\" | \"pod\" | \"unknown\"\n\nThen return the matching shape.\n\nrate_confirmation:\n{ \"doc_type\":\"rate_confirmation\",\"load_number\":\"\",\"broker\":{\"name\":\"\",\"mc\":\"\",\"contact\":\"\"},\n  \"carrier\":{\"name\":\"\",\"mc\":\"\",\"dot\":\"\",\"scac\":\"\"},\n  \"lane\":{\"origin\":\"\",\"destination\":\"\"},\n  \"pickup_date\":\"YYYY-MM-DD\",\"delivery_date\":\"YYYY-MM-DD\",\n  \"equipment\":\"\",\"commodity\":\"\",\"weight_lbs\":0,\n  \"charges\":{\"linehaul\":0,\"fuel_surcharge\":0},\n  \"agreed_total\":0,\n  \"accessorial_terms\":{\n    \"detention\":{\"authorised\":false,\"free_hours\":0,\"rate_per_hour\":0,\"cap\":0},\n    \"lumper\":{\"authorised\":false,\"cap\":0},\n    \"layover\":{\"authorised\":false,\"flat\":0},\n    \"tonu\":{\"authorised\":false,\"flat\":0}},\n  \"accessorial_clause\":\"\",\"payment_terms_days\":0 }\n\ncarrier_invoice:\n{ \"doc_type\":\"carrier_invoice\",\"load_number\":\"\",\"invoice_number\":\"\",\"invoice_date\":\"YYYY-MM-DD\",\n  \"carrier\":{\"name\":\"\",\"mc\":\"\"},\n  \"line_items\":[{\"code\":\"LINEHAUL|FSC|DETENTION|LUMPER|LAYOVER|TONU|OTHER\",\n                 \"description\":\"\",\"amount\":0,\"hours\":null,\"rate_per_hour\":null}],\n  \"invoice_total\":0 }\n\npod:\n{ \"doc_type\":\"pod\",\"load_number\":\"\",\"bol_number\":\"\",\"delivery_date\":\"YYYY-MM-DD\",\n  \"arrival_time\":\"YYYY-MM-DDTHH:MM:SS\",\"departure_time\":\"YYYY-MM-DDTHH:MM:SS\",\n  \"pieces\":0,\"signature_present\":false,\"signed_by\":\"\",\"exceptions_noted\":\"\" }\n\nRules:\n- Use null for any field you genuinely cannot read. Never invent a value.\n- Load number is the primary key. Look for \"Load\", \"Load #\", \"Order\", \"Pro\",\n  \"Reference\". If several appear, take the broker's load number.\n- Arrival and departure times on a POD are what substantiate detention.\n  If they are handwritten, still read them. If absent, use null.\n- Amounts are numbers, no currency symbols or commas.\n- Add \"confidence\": a number 0 to 1, your own read on extraction quality.\n`;\n\nconst items = [];\n\nfor (const item of $input.all()) {\n  const key = item.json.binary_key;\n  const b64 = item.binary[key].data;\n\n  items.push({\n    json: {\n      source_file: item.json.source_file,\n      received_at: item.json.received_at,\n      body: {\n        model: \"claude-sonnet-4-6\",\n        max_tokens: 2000,\n        messages: [{\n          role: \"user\",\n          content: [\n            { type: \"document\",\n              source: { type: \"base64\", media_type: \"application/pdf\", data: b64 } },\n            { type: \"text\", text: SCHEMA_HINT }\n          ]\n        }]\n      }\n    }\n  });\n}\n\nreturn items;\n"
+      },
+      "id": "d22d75b5-9882-4a14-910c-60f032a374d2",
+      "name": "Build Extraction Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 4
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "dd359690-e26d-48ca-b82d-a25ef2b56668",
+      "name": "Anthropic Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        752,
+        256
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Ect4eCGVI3syISCA",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Pull the JSON out of the model response, strip fences, fail loudly.\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const raw = (item.json.content || [])\n    .filter(c => c.type === 'text')\n    .map(c => c.text)\n    .join('\\n')\n    .trim();\n\n  const cleaned = raw.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();\n\n  let parsed;\n  try {\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    out.push({ json: {\n      doc_type: 'unknown',\n      extraction_error: String(e),\n      raw_response: cleaned.slice(0, 500),\n      source_file: item.json.source_file || null\n    }});\n    continue;\n  }\n\n  parsed.source_file = item.json.source_file || parsed.source_file || null;\n  parsed.extracted_at = new Date().toISOString();\n  out.push({ json: parsed });\n}\n\nreturn out;\n"
+      },
+      "id": "9fa8eb58-aa84-4dce-b18a-f406401bb3d0",
+      "name": "Parse Extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        976,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Live branch\n\nPolls the AP inbox for PDFs, splits multi-attachment emails so each\ndocument is handled on its own, sends it to the model as base64, and\nparses the JSON back.\n\n`onError: continueRegularOutput` is deliberate - one unreadable scan\nmust not stop the batch.\n\n**Credential:** header auth, name `x-api-key`, value is your key.",
+        "height": 272,
+        "width": 560,
+        "color": 5
+      },
+      "id": "47033404-cb22-44a0-a004-1a0d39118510",
+      "name": "Note 27",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2128,
+        -704
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f1476c09-640a-4b91-8950-e7fd8dc6cd9f",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        752,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Sample data for testing without a live inbox.\n// Three loads: one clean, one overbilled, one missing POD.\n// Replace this node with the Gmail Trigger branch when going live.\n\nconst docs = [\n\n// ---------- LOAD RSL-48812 : overbilled ----------\n{\n  doc_type: \"rate_confirmation\",\n  source_file: \"ratecon_RSL-48812.pdf\",\n  load_number: \"RSL-48812\",\n  broker: { name: \"Redstone Logistics LLC\", mc: \"MC-874512\", contact: \"ap@redstonelogistics.com\" },\n  carrier: { name: \"Vandermeer Transport Inc\", mc: \"MC-661209\", dot: \"2884101\", scac: \"VDTP\" },\n  lane: { origin: \"Laredo, TX\", destination: \"Memphis, TN\" },\n  pickup_date: \"2026-08-11\",\n  delivery_date: \"2026-08-13\",\n  equipment: \"53' Dry Van\",\n  commodity: \"Auto parts\",\n  weight_lbs: 38400,\n  charges: { linehaul: 2150.00, fuel_surcharge: 310.00 },\n  agreed_total: 2460.00,\n  accessorial_terms: {\n    detention: { authorised: true, free_hours: 2, rate_per_hour: 50.00, cap: 300.00 },\n    lumper: { authorised: false },\n    layover: { authorised: true, flat: 150.00 },\n    tonu: { authorised: true, flat: 250.00 }\n  },\n  accessorial_clause: \"No accessorial charges will be paid unless pre-authorised in writing by broker prior to service.\",\n  payment_terms_days: 30\n},\n{\n  doc_type: \"carrier_invoice\",\n  source_file: \"invoice_VDTP-9931.pdf\",\n  load_number: \"RSL-48812\",\n  invoice_number: \"VDTP-9931\",\n  invoice_date: \"2026-08-14\",\n  carrier: { name: \"Vandermeer Transport Inc\", mc: \"MC-661209\" },\n  line_items: [\n    { code: \"LINEHAUL\", description: \"Line haul Laredo TX to Memphis TN\", amount: 2150.00 },\n    { code: \"FSC\",      description: \"Fuel surcharge\",                     amount: 310.00 },\n    { code: \"DETENTION\",description: \"Detention 4.0 hrs @ 75.00\",          amount: 300.00, hours: 4.0, rate_per_hour: 75.00 },\n    { code: \"LUMPER\",   description: \"Lumper fee - receiver\",              amount: 175.00 }\n  ],\n  invoice_total: 2935.00\n},\n{\n  doc_type: \"pod\",\n  source_file: \"pod_RSL-48812.pdf\",\n  load_number: \"RSL-48812\",\n  bol_number: \"BOL-7741823\",\n  delivery_date: \"2026-08-13\",\n  arrival_time: \"2026-08-13T08:14:00\",\n  departure_time: \"2026-08-13T11:02:00\",\n  pieces: 14,\n  signature_present: true,\n  signed_by: \"M. Ortega\",\n  exceptions_noted: \"\"\n},\n\n// ---------- LOAD RSL-48830 : clean ----------\n{\n  doc_type: \"rate_confirmation\",\n  source_file: \"ratecon_RSL-48830.pdf\",\n  load_number: \"RSL-48830\",\n  broker: { name: \"Redstone Logistics LLC\", mc: \"MC-874512\", contact: \"ap@redstonelogistics.com\" },\n  carrier: { name: \"Kestrel Freight Systems\", mc: \"MC-903774\", dot: \"3110998\", scac: \"KSFS\" },\n  lane: { origin: \"Joliet, IL\", destination: \"Columbus, OH\" },\n  pickup_date: \"2026-08-12\",\n  delivery_date: \"2026-08-13\",\n  equipment: \"53' Dry Van\",\n  commodity: \"Packaged food\",\n  weight_lbs: 41200,\n  charges: { linehaul: 1180.00, fuel_surcharge: 165.00 },\n  agreed_total: 1345.00,\n  accessorial_terms: {\n    detention: { authorised: true, free_hours: 2, rate_per_hour: 45.00, cap: 270.00 },\n    lumper: { authorised: true, cap: 200.00 },\n    layover: { authorised: false },\n    tonu: { authorised: true, flat: 200.00 }\n  },\n  accessorial_clause: \"No accessorial charges will be paid unless pre-authorised in writing by broker prior to service.\",\n  payment_terms_days: 30\n},\n{\n  doc_type: \"carrier_invoice\",\n  source_file: \"invoice_KSFS-4402.pdf\",\n  load_number: \"RSL-48830\",\n  invoice_number: \"KSFS-4402\",\n  invoice_date: \"2026-08-14\",\n  carrier: { name: \"Kestrel Freight Systems\", mc: \"MC-903774\" },\n  line_items: [\n    { code: \"LINEHAUL\", description: \"Line haul Joliet IL to Columbus OH\", amount: 1180.00 },\n    { code: \"FSC\",      description: \"Fuel surcharge\",                    amount: 165.00 },\n    { code: \"LUMPER\",   description: \"Lumper - receiver, receipt attached\",amount: 145.00 }\n  ],\n  invoice_total: 1490.00\n},\n{\n  doc_type: \"pod\",\n  source_file: \"pod_RSL-48830.pdf\",\n  load_number: \"RSL-48830\",\n  bol_number: \"BOL-7741990\",\n  delivery_date: \"2026-08-13\",\n  arrival_time: \"2026-08-13T13:40:00\",\n  departure_time: \"2026-08-13T14:55:00\",\n  pieces: 22,\n  signature_present: true,\n  signed_by: \"D. Whitfield\",\n  exceptions_noted: \"\"\n},\n\n// ---------- LOAD RSL-48844 : detention billed, no POD on file ----------\n{\n  doc_type: \"rate_confirmation\",\n  source_file: \"ratecon_RSL-48844.pdf\",\n  load_number: \"RSL-48844\",\n  broker: { name: \"Redstone Logistics LLC\", mc: \"MC-874512\", contact: \"ap@redstonelogistics.com\" },\n  carrier: { name: \"Ironline Carriers LLC\", mc: \"MC-712540\", dot: \"2990117\", scac: \"IRLC\" },\n  lane: { origin: \"Fontana, CA\", destination: \"Phoenix, AZ\" },\n  pickup_date: \"2026-08-13\",\n  delivery_date: \"2026-08-14\",\n  equipment: \"53' Reefer\",\n  commodity: \"Produce\",\n  weight_lbs: 36800,\n  charges: { linehaul: 890.00, fuel_surcharge: 128.00 },\n  agreed_total: 1018.00,\n  accessorial_terms: {\n    detention: { authorised: true, free_hours: 2, rate_per_hour: 60.00, cap: 360.00 },\n    lumper: { authorised: false },\n    layover: { authorised: false },\n    tonu: { authorised: true, flat: 200.00 }\n  },\n  accessorial_clause: \"No accessorial charges will be paid unless pre-authorised in writing by broker prior to service.\",\n  payment_terms_days: 30\n},\n{\n  doc_type: \"carrier_invoice\",\n  source_file: \"invoice_IRLC-2287.pdf\",\n  load_number: \"RSL-48844\",\n  invoice_number: \"IRLC-2287\",\n  invoice_date: \"2026-08-15\",\n  carrier: { name: \"Ironline Carriers LLC\", mc: \"MC-712540\" },\n  line_items: [\n    { code: \"LINEHAUL\", description: \"Line haul Fontana CA to Phoenix AZ\", amount: 890.00 },\n    { code: \"FSC\",      description: \"Fuel surcharge\",                     amount: 128.00 },\n    { code: \"DETENTION\",description: \"Detention 3.0 hrs @ 60.00\",          amount: 180.00, hours: 3.0, rate_per_hour: 60.00 }\n  ],\n  invoice_total: 1198.00\n}\n// no POD document for RSL-48844\n\n];\n\nreturn docs.map(d => ({ json: d }));\n"
+      },
+      "id": "12def78a-a560-42c5-945c-07f4f74747ee",
+      "name": "Sample Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        976,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Demo branch\n\nThree loads, already extracted, so you can run the reconciliation with\nnothing connected.\n\n**RSL-48812** - detention billed at 75/hr against 50 agreed, 4 hrs claimed\nagainst 0.8 supported by the POD, and a lumper fee that was never\nauthorised. 475 recoverable.\n\n**RSL-48830** - clean. Should pass.\n\n**RSL-48844** - detention billed, no POD on file. Held pending evidence.",
+        "height": 220,
+        "width": 440,
+        "color": 3
+      },
+      "id": "4c4f567c-9de4-4119-91ee-ab75dd825a59",
+      "name": "Note 136",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        144,
+        -928
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "da9c40b2-6d53-46d1-ac5a-deb93d2765e0",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ---------------------------------------------------------------\n// Reconciliation engine.\n// Groups every document by load number, then runs the checks that\n// brokers do by hand: invoice against rate con, accessorials against\n// what was pre-authorised, detention against POD timestamps.\n// ---------------------------------------------------------------\n\nconst TOLERANCE = 1.00;          // ignore rounding noise under GBP/USD 1\nconst items = $input.all().map(i => i.json);\n\n// ---- group by load ----\nconst loads = {};\nfor (const d of items) {\n  const ln = d.load_number;\n  if (!ln) continue;\n  loads[ln] = loads[ln] || { load_number: ln, rate_con: null, invoice: null, pod: null };\n  if (d.doc_type === 'rate_confirmation') loads[ln].rate_con = d;\n  if (d.doc_type === 'carrier_invoice')   loads[ln].invoice  = d;\n  if (d.doc_type === 'pod')               loads[ln].pod      = d;\n}\n\nconst results = [];\n\nfor (const ln of Object.keys(loads)) {\n  const L = loads[ln];\n  const rc = L.rate_con, inv = L.invoice, pod = L.pod;\n  const flags = [];\n  let recoverable = 0;\n\n  // ---- can we even reconcile ----\n  if (!inv) {\n    results.push({\n      load_number: ln, status: 'AWAITING_INVOICE',\n      carrier: rc ? rc.carrier.name : null,\n      flags: [], recoverable_amount: 0,\n      has_rate_con: !!rc, has_invoice: false, has_pod: !!pod\n    });\n    continue;\n  }\n  if (!rc) {\n    flags.push({ rule: 'NO_RATE_CON', severity: 'HOLD',\n      detail: 'Invoice received with no rate confirmation on file. Cannot verify any charge.',\n      amount: inv.invoice_total });\n    results.push({\n      load_number: ln, status: 'HOLD', carrier: inv.carrier.name,\n      invoice_number: inv.invoice_number, flags,\n      recoverable_amount: 0, has_rate_con: false, has_invoice: true, has_pod: !!pod\n    });\n    continue;\n  }\n\n  const li  = inv.line_items || [];\n  const get = code => li.filter(x => x.code === code);\n  const sum = code => get(code).reduce((a, b) => a + (b.amount || 0), 0);\n  const terms = rc.accessorial_terms || {};\n\n  // ---- 1. linehaul matches ----\n  const lh = sum('LINEHAUL');\n  const lhAgreed = (rc.charges || {}).linehaul || 0;\n  if (Math.abs(lh - lhAgreed) > TOLERANCE) {\n    const d = lh - lhAgreed;\n    flags.push({ rule: 'LINEHAUL_MISMATCH', severity: 'HOLD',\n      detail: `Invoiced ${lh.toFixed(2)} against ${lhAgreed.toFixed(2)} on the rate con.`,\n      amount: d });\n    if (d > 0) recoverable += d;\n  }\n\n  // ---- 2. fuel surcharge matches ----\n  const fsc = sum('FSC');\n  const fscAgreed = (rc.charges || {}).fuel_surcharge || 0;\n  if (Math.abs(fsc - fscAgreed) > TOLERANCE) {\n    const d = fsc - fscAgreed;\n    flags.push({ rule: 'FSC_MISMATCH', severity: 'REVIEW',\n      detail: `Fuel surcharge ${fsc.toFixed(2)} against ${fscAgreed.toFixed(2)} agreed.`,\n      amount: d });\n    if (d > 0) recoverable += d;\n  }\n\n  // ---- 3. every accessorial must be pre-authorised ----\n  const ACC = { DETENTION: 'detention', LUMPER: 'lumper', LAYOVER: 'layover', TONU: 'tonu' };\n  for (const code of Object.keys(ACC)) {\n    const amt = sum(code);\n    if (amt <= 0) continue;\n    const t = terms[ACC[code]] || {};\n    if (!t.authorised) {\n      flags.push({ rule: 'ACCESSORIAL_NOT_AUTHORISED', severity: 'HOLD',\n        detail: `${code} billed at ${amt.toFixed(2)} but not pre-authorised on the rate con.`,\n        amount: amt });\n      recoverable += amt;\n    }\n    if (t.cap != null && amt > t.cap + TOLERANCE) {\n      const d = amt - t.cap;\n      flags.push({ rule: 'ACCESSORIAL_OVER_CAP', severity: 'HOLD',\n        detail: `${code} billed ${amt.toFixed(2)} against a cap of ${t.cap.toFixed(2)}.`,\n        amount: d });\n      recoverable += d;\n    }\n  }\n\n  // ---- 4. detention rate matches what was agreed ----\n  for (const d of get('DETENTION')) {\n    const t = terms.detention || {};\n    if (d.rate_per_hour != null && t.rate_per_hour != null\n        && Math.abs(d.rate_per_hour - t.rate_per_hour) > 0.01) {\n      const over = (d.rate_per_hour - t.rate_per_hour) * (d.hours || 0);\n      flags.push({ rule: 'DETENTION_RATE_MISMATCH', severity: 'HOLD',\n        detail: `Detention billed at ${d.rate_per_hour}/hr, rate con says ${t.rate_per_hour}/hr.`,\n        amount: over });\n      if (over > 0) recoverable += over;\n    }\n  }\n\n  // ---- 5. detention must be supported by POD timestamps ----\n  const detTotal = sum('DETENTION');\n  if (detTotal > 0) {\n    if (!pod || !pod.arrival_time || !pod.departure_time) {\n      flags.push({ rule: 'DETENTION_NO_POD_EVIDENCE', severity: 'HOLD',\n        detail: 'Detention billed with no POD timestamps to support it. Hold pending evidence.',\n        amount: detTotal });\n      recoverable += detTotal;\n    } else {\n      const t = terms.detention || {};\n      const hrsOnSite = (new Date(pod.departure_time) - new Date(pod.arrival_time)) / 3600000;\n      const billable  = Math.max(0, hrsOnSite - (t.free_hours || 0));\n      const claimed   = get('DETENTION').reduce((a, b) => a + (b.hours || 0), 0);\n      if (claimed > billable + 0.25) {\n        const rate = (t.rate_per_hour || 0);\n        const over = (claimed - billable) * rate;\n        flags.push({ rule: 'DETENTION_HOURS_UNSUPPORTED', severity: 'HOLD',\n          detail: `Claimed ${claimed.toFixed(1)} hrs. POD shows ${hrsOnSite.toFixed(1)} hrs on site, `\n                + `${billable.toFixed(1)} billable after ${t.free_hours} free. Overclaim ${(claimed-billable).toFixed(1)} hrs.`,\n          amount: over });\n        recoverable += over;\n      }\n    }\n  }\n\n  // ---- 6. POD on file at all ----\n  if (!pod) {\n    flags.push({ rule: 'NO_POD_ON_FILE', severity: 'REVIEW',\n      detail: 'No proof of delivery. Customer invoicing is blocked until this arrives.',\n      amount: 0 });\n  } else if (pod.signature_present === false) {\n    flags.push({ rule: 'POD_UNSIGNED', severity: 'REVIEW',\n      detail: 'POD present but no signature captured.', amount: 0 });\n  }\n\n  // ---- 7. invoice total adds up ----\n  const lineSum = li.reduce((a, b) => a + (b.amount || 0), 0);\n  if (Math.abs(lineSum - (inv.invoice_total || 0)) > TOLERANCE) {\n    flags.push({ rule: 'INVOICE_ARITHMETIC', severity: 'HOLD',\n      detail: `Line items sum to ${lineSum.toFixed(2)}, invoice states ${(inv.invoice_total||0).toFixed(2)}.`,\n      amount: (inv.invoice_total || 0) - lineSum });\n  }\n\n  // ---- 8. total variance against agreed ----\n  const variance = (inv.invoice_total || 0) - (rc.agreed_total || 0);\n\n  const hold = flags.some(f => f.severity === 'HOLD');\n  results.push({\n    load_number: ln,\n    status: hold ? 'HOLD' : (flags.length ? 'REVIEW' : 'PASS'),\n    carrier: inv.carrier ? inv.carrier.name : null,\n    carrier_mc: inv.carrier ? inv.carrier.mc : null,\n    invoice_number: inv.invoice_number,\n    invoice_date: inv.invoice_date,\n    lane: rc.lane ? `${rc.lane.origin} to ${rc.lane.destination}` : null,\n    agreed_total: rc.agreed_total,\n    invoice_total: inv.invoice_total,\n    variance: Number(variance.toFixed(2)),\n    recoverable_amount: Number(recoverable.toFixed(2)),\n    flag_count: flags.length,\n    flags,\n    flag_summary: flags.map(f => `${f.severity}: ${f.detail}`).join(' | '),\n    has_rate_con: true, has_invoice: true, has_pod: !!pod,\n    reconciled_at: new Date().toISOString()\n  });\n}\n\n// worst first\nresults.sort((a, b) => (b.recoverable_amount || 0) - (a.recoverable_amount || 0));\nreturn results.map(r => ({ json: r }));\n"
+      },
+      "id": "b1821a7d-784b-4dd9-9f6d-edd4203f6cfc",
+      "name": "Reconcile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### The engine\n\nEverything of value is in this node. Extraction is a commodity - the\ncross-checking is what the client cannot do by hand at volume.\n\nRuns once for all items so it can group documents by load number.\n\n`TOLERANCE` at the top ignores rounding noise. Raise it if a client's\ncarriers round differently.",
+        "height": 328,
+        "width": 420,
+        "color": 6
+      },
+      "id": "1c8bfd19-0ffc-4412-bac4-decaacf348c3",
+      "name": "Note 599",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        704,
+        -832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY",
+          "mode": "list",
+          "cachedResultName": "Freight Brokers",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Reconciliation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Load_number": "={{ $json.load_number }}",
+            "status": "={{ $json.status }}",
+            "carrier": "={{ $json.carrier }}",
+            "carrier_mc": "={{ $json.carrier_mc }}",
+            "invoice_date": "={{ $json.invoice_date }}",
+            "invoice_number": "={{ $json.invoice_number }}",
+            "lane": "={{ $json.lane }}",
+            "agreed_total": "={{ $json.agreed_total }}",
+            "invoice_total": "={{ $json.invoice_total }}",
+            "variance": "={{ $json.variance }}",
+            "recoverable_amount": "={{ $json.recoverable_amount }}",
+            "flag_count": "={{ $json.flag_count }}",
+            "flag_summary": "={{ $json.flag_summary }}",
+            "has_rate_con": "={{ $json.has_rate_con }}",
+            "has_pod": "={{ $json.has_pod }}",
+            "reconciled_at": "={{ $json.reconciled_at }}"
+          },
+          "matchingColumns": [
+            "Load_number"
+          ],
+          "schema": [
+            {
+              "id": "Load_number",
+              "displayName": "Load_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier",
+              "displayName": "carrier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier_mc",
+              "displayName": "carrier_mc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lane",
+              "displayName": "lane",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_total",
+              "displayName": "agreed_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "variance",
+              "displayName": "variance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recoverable_amount",
+              "displayName": "recoverable_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_count",
+              "displayName": "flag_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_summary",
+              "displayName": "flag_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_rate_con",
+              "displayName": "has_rate_con",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_pod",
+              "displayName": "has_pod",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reconciled_at",
+              "displayName": "reconciled_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "60ddbcb5-b3f4-4915-af3f-bebe13ed7691",
+      "name": "Log All Loads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1648,
+        144
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "HOLD",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "hold"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "REVIEW",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "review"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "PASS",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pass"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 3
+        }
+      },
+      "id": "823c76a9-cc04-4088-b6ed-e3d1e118a1cc",
+      "name": "Route by Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1648,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY",
+          "mode": "list",
+          "cachedResultName": "Freight Brokers",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 679725453,
+          "mode": "list",
+          "cachedResultName": "Exceptions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit#gid=679725453"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Load_number",
+              "displayName": "Load_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier",
+              "displayName": "carrier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier_mc",
+              "displayName": "carrier_mc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lane",
+              "displayName": "lane",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_total",
+              "displayName": "agreed_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "variance",
+              "displayName": "variance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recoverable_amount",
+              "displayName": "recoverable_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_count",
+              "displayName": "flag_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_summary",
+              "displayName": "flag_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_rate_con",
+              "displayName": "has_rate_con",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_pod",
+              "displayName": "has_pod",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reconciled_at",
+              "displayName": "reconciled_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "2d40c1d0-3481-4c22-a166-fb7864404ef7",
+      "name": "Exceptions Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1872,
+        256
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY",
+          "mode": "list",
+          "cachedResultName": "Freight Brokers",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 661973317,
+          "mode": "list",
+          "cachedResultName": "Approved",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1EcZE7DhMuwTLLVudbawCbGhHtxR3U7yjW_A8CAQAaxY/edit#gid=661973317"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Load_number",
+              "displayName": "Load_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier",
+              "displayName": "carrier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "carrier_mc",
+              "displayName": "carrier_mc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lane",
+              "displayName": "lane",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_total",
+              "displayName": "agreed_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "variance",
+              "displayName": "variance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recoverable_amount",
+              "displayName": "recoverable_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_count",
+              "displayName": "flag_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flag_summary",
+              "displayName": "flag_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_rate_con",
+              "displayName": "has_rate_con",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_pod",
+              "displayName": "has_pod",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reconciled_at",
+              "displayName": "reconciled_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "a4ca5127-e76b-4eab-9031-1aab4dae74f6",
+      "name": "Approved to Pay",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1872,
+        448
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// One email for the day, not one per load. Ops teams ignore per-item alerts.\n\nconst rows = $input.all().map(i => i.json);\nconst held = rows.filter(r => r.status === 'HOLD');\nconst review = rows.filter(r => r.status === 'REVIEW');\nconst passed = rows.filter(r => r.status === 'PASS');\nconst total = held.reduce((a, b) => a + (b.recoverable_amount || 0), 0);\n\nconst line = r => {\n  const fl = (r.flags || []).map(f => `      - ${f.detail}`).join('\\n');\n  return `  ${r.load_number}  ${r.carrier || ''}\\n`\n       + `      Invoice ${r.invoice_number || '-'}   agreed ${r.agreed_total}   billed ${r.invoice_total}   variance ${r.variance}\\n`\n       + fl;\n};\n\nconst body =\n`Carrier invoice reconciliation - ${new Date().toISOString().slice(0,10)}\n\n  ${rows.length} loads processed\n  ${held.length} held\n  ${review.length} for review\n  ${passed.length} clear to pay\n\n  Recoverable this run: ${total.toFixed(2)}\n\nHELD\n${held.length ? held.map(line).join('\\n') : '  none'}\n\nFOR REVIEW\n${review.length ? review.map(line).join('\\n') : '  none'}\n\nCLEAR TO PAY\n${passed.length ? passed.map(r => `  ${r.load_number}  ${r.carrier}  ${r.invoice_total}`).join('\\n') : '  none'}\n`;\n\nreturn [{ json: {\n  subject: `Invoice reconciliation - ${held.length} held, ${total.toFixed(2)} recoverable`,\n  body,\n  held_count: held.length,\n  recoverable_total: Number(total.toFixed(2))\n}}];\n"
+      },
+      "id": "939d3637-08a6-490e-b756-7d144d89ddda",
+      "name": "Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1648,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ap@REPLACE-client-domain.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "f43f3363-954d-40d8-b02a-4c17bfc01c3b",
+      "name": "Send Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1872,
+        656
+      ],
+      "webhookId": "ed7b5058-bd02-400b-b4e3-a85b7a677684",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "### Output\n\n**Reconciliation** tab - every load, upserted on load_number so a late\nPOD updates the existing row rather than duplicating it.\n\n**Exceptions** tab - the queue a human actually works.\n\n**Approved** tab - clear to pay.\n\n**Digest** - one email per run. Never one alert per load: per-item\nalerts get muted within a week.",
+        "height": 388,
+        "width": 400,
+        "color": 5
+      },
+      "id": "9581a131-6f74-4dde-8770-6d78023f8418",
+      "name": "Note 269",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        -768
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Split Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Attachments": {
+      "main": [
+        [
+          {
+            "node": "Build Extraction Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Extraction Request": {
+      "main": [
+        [
+          {
+            "node": "Anthropic Extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Extract": {
+      "main": [
+        [
+          {
+            "node": "Parse Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Extraction": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Data": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Reconcile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconcile": {
+      "main": [
+        [
+          {
+            "node": "Log All Loads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route by Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Status": {
+      "main": [
+        [
+          {
+            "node": "Exceptions Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Exceptions Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Approved to Pay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest": {
+      "main": [
+        [
+          {
+            "node": "Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7a95a19b-776f-40f0-aa09-02696728e8a4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "Jhxp2RbR4dNPbWFO",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-08-29T18:53:31.009Z",
+      "createdAt": "2026-08-29T18:53:31.009Z",
+      "id": "GfL0ozvMOOZj3y1w",
+      "name": "reconciliation"
+    },
+    {
+      "updatedAt": "2026-08-29T18:53:31.029Z",
+      "createdAt": "2026-08-29T18:53:31.029Z",
+      "id": "a1EcLkF8y2imZ9W5",
+      "name": "document-processing"
+    },
+    {
+      "updatedAt": "2026-08-29T18:53:31.017Z",
+      "createdAt": "2026-08-29T18:53:31.017Z",
+      "id": "y2GFj8h6IPOVIlvi",
+      "name": "freight"
+    }
+  ]
+}

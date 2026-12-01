@@ -1,0 +1,595 @@
+{
+  "name": "03 — Form → Enrichment → AI Scoring → Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "web-form-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "fd5c84e5-d0bb-499c-871f-f297a40eb7cc",
+      "name": "Website Form Submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        432
+      ],
+      "webhookId": "457d60da-b192-4efa-874f-22ada210862b"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "6abac380-6fb9-4b6f-9942-064718355b94",
+      "name": "Ack Form",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/people/match",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "APOLLO_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"email\": \"={{ $('Website Form Submitted').item.json.body.email }}\",\n  \"reveal_personal_emails\": false\n}",
+        "options": {}
+      },
+      "id": "207dd251-359e-47df-9289-3d36ba3dedfc",
+      "name": "Apollo - Enrich Person",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        432
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0,\n  \"max_tokens\": 10,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You score inbound leads for a UK B2B agency, 0-100 on fit and intent.\\nWeightings: company size 25, seniority 20, stated budget 25, timeline urgency 20, quality of written answer 10.\\nReturn ONLY the integer.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Form:\\nName: {{ $('Website Form Submitted').item.json.body.name }}\\nCompany: {{ $('Website Form Submitted').item.json.body.company }}\\nBudget: {{ $('Website Form Submitted').item.json.body.budget }}\\nTimeline: {{ $('Website Form Submitted').item.json.body.timeline }}\\nMessage: {{ $('Website Form Submitted').item.json.body.message }}\\n\\nEnrichment:\\nTitle: {{ $json.person?.title }}\\nSeniority: {{ $json.person?.seniority }}\\nEmployees: {{ $json.person?.organization?.estimated_num_employees }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "c084a5d4-5276-4bb9-953a-771ffe82447f",
+      "name": "AI - Score Lead 0-100",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        688,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Single place where scoring policy lives - easy to show a client and argue with\nconst form = $('Website Form Submitted').first().json.body;\nconst apollo = $('Apollo - Enrich Person').first().json.person || {};\nconst raw = $input.first().json.choices[0].message.content;\nconst score = parseInt(String(raw).replace(/\\D/g, ''), 10) || 0;\n\nconst band = score >= 80 ? 'HOT' : score >= 50 ? 'WARM' : 'COLD';\nconst owner = score >= 80 ? 'USER_ID_SENIOR_REP' : 'USER_ID_JUNIOR_REP';\n\nreturn [{ json: {\n  name: form.name,\n  email: form.email,\n  phone: form.phone,\n  company: form.company,\n  budget: form.budget,\n  timeline: form.timeline,\n  message: form.message,\n  title: apollo.title || 'unknown',\n  employees: apollo.organization?.estimated_num_employees || 0,\n  industry: apollo.organization?.industry || 'unknown',\n  score, band, owner,\n  enriched: Object.keys(apollo).length > 0,\n} }];"
+      },
+      "id": "8d14b899-db94-4278-9e64-c03b6b8852a7",
+      "name": "Build Scored Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"locationId\": \"LOCATION_ID_REPLACE_ME\",\n  \"name\": \"={{ $json.name }}\",\n  \"email\": \"={{ $json.email }}\",\n  \"phone\": \"={{ $json.phone }}\",\n  \"companyName\": \"={{ $json.company }}\",\n  \"source\": \"Website form\",\n  \"assignedTo\": \"={{ $json.owner }}\",\n  \"tags\": [\n    \"web-form\",\n    \"={{ $json.band.toLowerCase() }}-lead\"\n  ],\n  \"customFields\": [\n    {\n      \"key\": \"lead_score\",\n      \"field_value\": \"={{ $json.score }}\"\n    },\n    {\n      \"key\": \"company_size\",\n      \"field_value\": \"={{ $json.employees }}\"\n    },\n    {\n      \"key\": \"job_title\",\n      \"field_value\": \"={{ $json.title }}\"\n    },\n    {\n      \"key\": \"stated_budget\",\n      \"field_value\": \"={{ $json.budget }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "269e658c-104a-4ef0-ab2f-de29adb31879",
+      "name": "GHL - Upsert Contact + Score",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b72401ef-5f44-483a-9195-fe7e393abd69",
+                    "leftValue": "={{ $('Build Scored Lead').item.json.score }}",
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    },
+                    "rightValue": 80
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Hot"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ffe6def9-80ff-4a6a-b11c-f56d0268a4de",
+                    "leftValue": "={{ $('Build Scored Lead').item.json.score }}",
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    },
+                    "rightValue": 50
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Warm"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b5776ffb-c4b0-4024-8f2e-03effe9ab351",
+                    "leftValue": "={{ $('Build Scored Lead').item.json.score }}",
+                    "operator": {
+                      "type": "number",
+                      "operation": "lt"
+                    },
+                    "rightValue": 50
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Cold"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1a8d540f-3f83-417a-8aad-b39a9ef4b0f8",
+      "name": "Route by Score Band",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1344,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/opportunities/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"pipelineId\": \"PIPELINE_ID_REPLACE_ME\",\n  \"locationId\": \"LOCATION_ID_REPLACE_ME\",\n  \"pipelineStageId\": \"STAGE_ID_HOT_INBOUND\",\n  \"name\": \"={{ $('Build Scored Lead').item.json.company }} \\u2014 {{ $('Build Scored Lead').item.json.name }}\",\n  \"status\": \"open\",\n  \"contactId\": \"={{ $('GHL - Upsert Contact + Score').item.json.contact.id }}\",\n  \"assignedTo\": \"={{ $('Build Scored Lead').item.json.owner }}\",\n  \"monetaryValue\": \"={{ $('Build Scored Lead').item.json.budget }}\"\n}",
+        "options": {}
+      },
+      "id": "1beea3bb-0fb8-426d-8e80-0f24c260a102",
+      "name": "GHL - Create Opportunity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#new-leads",
+          "mode": "name"
+        },
+        "text": "=:rotating_light: *HOT LEAD — {{ $('Build Scored Lead').item.json.score }}/100*\n{{ $('Build Scored Lead').item.json.name }} | {{ $('Build Scored Lead').item.json.title }} at {{ $('Build Scored Lead').item.json.company }} ({{ $('Build Scored Lead').item.json.employees }} staff)\nBudget: {{ $('Build Scored Lead').item.json.budget }} | Timeline: {{ $('Build Scored Lead').item.json.timeline }}\nCall within 5 minutes.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "df3d9dfb-fe83-4e4f-a2a0-f21075c10090",
+      "name": "Slack - Hot Lead Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1824,
+        240
+      ],
+      "webhookId": "bce3d5f6-80a3-4b63-8c70-8cd3e9bbd4f5",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('GHL - Upsert Contact + Score').item.json.contact.id }}/workflow/WORKFLOW_ID_NURTURE",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"eventStartTime\": \"={{ $now.toISO() }}\"\n}",
+        "options": {}
+      },
+      "id": "43ec4522-b252-445d-89f4-a18c3f790ac4",
+      "name": "GHL - Add to Nurture Workflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('GHL - Upsert Contact + Score').item.json.contact.id }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"cold-inbound\",\n    \"long-term-list\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "75efe0ad-1211-4bc9-a5d4-6651be7d80d5",
+      "name": "GHL - Tag Cold",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Cold Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $now.toFormat('yyyy-MM-dd') }}",
+            "Name": "={{ $('Build Scored Lead').item.json.name }}",
+            "Company": "={{ $('Build Scored Lead').item.json.company }}",
+            "Email": "={{ $('Build Scored Lead').item.json.email }}",
+            "Score": "={{ $('Build Scored Lead').item.json.score }}",
+            "Message": "={{ $('Build Scored Lead').item.json.message }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "0d3bc02a-c5dd-4c25-921c-a31bb8546f9e",
+      "name": "Sheets - Log Cold Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1824,
+        640
+      ],
+      "disabled": true
+    }
+  ],
+  "pinData": {
+    "Website Form Submitted": [
+      {
+        "json": {
+          "body": {
+            "name": "Dan Whitmore",
+            "email": "dan@acmelogistics.co.uk",
+            "phone": "+447700900777",
+            "company": "Acme Logistics",
+            "budget": "7500",
+            "timeline": "Next 30 days",
+            "message": "We're drowning in manual quote admin and losing deals to slow replies."
+          }
+        }
+      }
+    ],
+    "Apollo - Enrich Person": [
+      {
+        "json": {
+          "person": {
+            "title": "Operations Director",
+            "seniority": "director",
+            "organization": {
+              "estimated_num_employees": 85,
+              "industry": "logistics"
+            }
+          }
+        }
+      }
+    ],
+    "AI - Score Lead 0-100": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "84"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Website Form Submitted": {
+      "main": [
+        [
+          {
+            "node": "Ack Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Form": {
+      "main": [
+        [
+          {
+            "node": "Apollo - Enrich Person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo - Enrich Person": {
+      "main": [
+        [
+          {
+            "node": "AI - Score Lead 0-100",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Score Lead 0-100": {
+      "main": [
+        [
+          {
+            "node": "Build Scored Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Scored Lead": {
+      "main": [
+        [
+          {
+            "node": "GHL - Upsert Contact + Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Upsert Contact + Score": {
+      "main": [
+        [
+          {
+            "node": "Route by Score Band",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Score Band": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Add to Nurture Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Tag Cold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Create Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Slack - Hot Lead Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Tag Cold": {
+      "main": [
+        [
+          {
+            "node": "Sheets - Log Cold Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "4aa525bc-d294-43c4-b26b-c3aa0072b4da",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "9nrXwZX5eGdbtOyw",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:14.089Z",
+      "createdAt": "2026-09-02T14:24:14.089Z",
+      "id": "mBjTTpAY4u1gG147",
+      "name": "AI"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

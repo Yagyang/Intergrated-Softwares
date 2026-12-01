@@ -1,0 +1,1029 @@
+{
+  "name": "Gmail Follow-up Engine — Inbound + Outbound (TEST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "d036bae1-78c7-4bac-a8cb-8def33b096ce",
+      "name": "Every Hour (Live)1",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        10544,
+        3392
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything that changes per client lives here.\n// Run Demo -> sample data, nothing sent. Every Hour (Live) -> your real inbox.\nlet demo;\ntry { demo = $('Run Demo').isExecuted; } catch (e) { demo = false; }\n\nreturn [{ json: {\n  demo,\n  mode: 'send',                // 'draft' = drafts in the thread for review. 'send' = sends automatically.\n  now: demo ? '2026-09-28T10:00:00Z' : new Date().toISOString(), // fixed clock for the demo\n  trackLabel: 'Auto Follow-up', // only sent emails with this Gmail label are tracked\n  lookbackDays: 30,\n  cadence: [0.003, 0.003, 0.003], // TEST: ~4 min. Put back to [3, 4, 7] // days after the previous touch: follow-up 1, 2, 3\n  oooPauseDays: 5,            // out-of-office pauses the sequence instead of stopping it\n  sendWindow: { days: [0,1, 2, 3, 4, 5,6], startHour: 0, endHour: 24 }, // UTC\n  sender: { name: 'Yagyang', email: 'vulture1875@gmail.com' },\n  optOut: '\\\\b(unsubscribe|remove me|not interested|stop emailing|take me off)\\\\b',\n\n  // Inbound: emails waiting on YOU\n  inbound: {\n    lookbackDays: 7,\n    warnHours: 0,             // TEST: remind straight away. Put back to 4 after testing.\n    overdueHours: 24,\n    criticalHours: 72,\n    vipDomains: ['keyaccount.com'],   // always sorted to the top\n    ignoreLabel: 'No Reply Needed',   // label an email with this to silence it\n  },\n}}];"
+      },
+      "id": "962320d2-6d7a-4f53-9295-dd38ed70a277",
+      "name": "Config1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10768,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "416d5489-656e-4b6a-aaf7-3ae25395f413",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f22855e9-9781-4a01-8ce3-2d8b39d3df37",
+      "name": "Demo Data?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        10992,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nine threads. Each one exercises a different path through the logic.\nconst cfg = $('Config1').first().json;\nconst now = new Date(cfg.now).getTime();\nconst ago = d => new Date(now - d * 864e5).toISOString();\n\nconst t = (id, name, email, subject, sentDaysAgo, messages = [], priorState = null) => ({ json: {\n  threadId: id, messageId: 'msg-' + id, rfcMessageId: `<orig-${id}@mail.gmail.com>`,\n  to: { name, email }, subject, sentAt: ago(sentDaysAgo), messages, priorState,\n}});\n\nreturn [\n  // No reply after 4 days -> follow-up 1\n  t('thr-001', 'Dana Price', 'dana@northfreight.com', 'Detention billing on your lanes', 4),\n  // Follow-up 1 sent 6 days ago, still nothing -> follow-up 2\n  t('thr-002', 'Marco Ruiz', 'marco@ruizlogistics.com', 'Invoice reconciliation', 10, [],\n    { stage: 1, lastTouchAt: ago(6), sentKeys: ['thr-002:1'] }),\n  // Real reply -> stop\n  t('thr-003', 'Priya Shah', 'priya@harbourco.com', 'Carrier invoice checks', 5,\n    [{ from: 'priya@harbourco.com', receivedAt: ago(2), subject: 'Re: Carrier invoice checks',\n       snippet: 'Thanks, can you send more detail on pricing?' }]),\n  // Out of office -> pause, not stop\n  t('thr-004', 'Tom Hale', 'tom@haletrans.com', 'Quick question on detention', 6,\n    [{ from: 'tom@haletrans.com', receivedAt: ago(2), subject: 'Out of office: Quick question on detention',\n       snippet: 'I am out of the office until Thursday with limited access to email.' }]),\n  // Opt-out -> stop and mark\n  t('thr-005', 'Lena Ortiz', 'lena@ortizfreight.com', 'Accessorial disputes', 5,\n    [{ from: 'lena@ortizfreight.com', receivedAt: ago(1), subject: 'Re: Accessorial disputes',\n       snippet: 'Not interested, please remove me from your list.' }]),\n  // Sent yesterday -> wait\n  t('thr-006', 'Jon Webb', 'jon@webbhaul.com', 'POD matching', 1),\n  // All three follow-ups already sent -> sequence complete\n  t('thr-007', 'Ade Bello', 'ade@bellolanes.com', 'Rate con checks', 30, [],\n    { stage: 3, lastTouchAt: ago(8), sentKeys: ['thr-007:1', 'thr-007:2', 'thr-007:3'] }),\n  // Last run sent follow-up 1 but crashed before saving state -> repair, don't resend\n  t('thr-008', 'Kim Doyle', 'kim@doylexpress.com', 'Detention capture', 5, [],\n    { stage: 0, lastTouchAt: ago(5), sentKeys: ['thr-008:1'] }),\n  // Bounce -> stop\n  t('thr-009', 'Ops Team', 'ops@closedcarrier.com', 'Freight audit', 3,\n    [{ from: 'mailer-daemon@googlemail.com', receivedAt: ago(2.9), subject: 'Delivery Status Notification (Failure)',\n       snippet: \"Address not found. Your message wasn't delivered to ops@closedcarrier.com\" }]),\n];"
+      },
+      "id": "7f5b61da-8aa1-4ca9-8e7e-fbaf24999dc2",
+      "name": "Sample Threads1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11888,
+        3008
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=in:sent label:{{ $('Config1').first().json.trackLabel.toLowerCase().replace(/[\\s\\/]+/g, '-') }} newer_than:{{ $('Config1').first().json.lookbackDays }}d"
+            },
+            {
+              "name": "maxResults",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}"
+            }
+          }
+        }
+      },
+      "id": "7b6a9dc0-c8f0-485d-a4fe-0b106116b225",
+      "name": "Gmail: Find Labelled Sent1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11216,
+        3200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The search returns message IDs. We only need each thread once.\nconst ids = [...new Set($input.all().flatMap(i => (i.json.messages || []).map(m => m.threadId)))];\nreturn ids.map(threadId => ({ json: { threadId } }));"
+      },
+      "id": "faffaf0b-1e84-420e-a469-7665d6005780",
+      "name": "Group Threads1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11440,
+        3200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/threads/{{ $json.threadId }}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence&metadataHeaders=Auto-Submitted",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "e4279027-6989-489f-85c3-bab08fd22a0b",
+      "name": "Gmail: Get Thread1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11664,
+        3200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const header = (m, name) => (m.payload?.headers || []).find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';\nconst addr = s => { const x = /^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*$/.exec(s || ''); return x\n  ? { name: x[1].trim(), email: x[2].trim().toLowerCase() } : { name: '', email: (s || '').trim().toLowerCase() }; };\nconst unescape = s => (s || '').replace(/&#39;/g, \"'\").replace(/&quot;/g, '\"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\nconst when = m => new Date(Number(m.internalDate)).toISOString();\n\n// One Gmail thread -> the shape Decide expects.\n// The first message you sent is the original. Everything not sent by you is inbound.\nconst out = [];\nfor (const { json: th } of $input.all()) {\n  if (th.error || !th.messages) continue;\n  const msgs = [...th.messages].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));\n  const original = msgs.find(m => (m.labelIds || []).includes('SENT'));\n  if (!original) continue;\n  out.push({ json: {\n    threadId: th.id, messageId: original.id, rfcMessageId: header(original, 'Message-ID'),\n    subject: header(original, 'Subject'), sentAt: when(original), to: addr(header(original, 'To')),\n    messages: msgs.filter(m => !(m.labelIds || []).includes('SENT')).map(m => ({\n      from: addr(header(m, 'From')).email, receivedAt: when(m),\n      subject: header(m, 'Subject'), snippet: unescape(m.snippet),\n    })),\n    priorState: null,\n  }});\n}\nreturn out;"
+      },
+      "id": "480f515d-337a-4754-bff3-fb32a38b7a79",
+      "name": "Build Threads1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11888,
+        3200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One decision per thread. Order matters: stop conditions first,\n// then state repair, then timing. Nothing here sends anything.\nconst cfg = $('Config1').first().json;\nconst now = new Date(cfg.now);\nconst DAY = 864e5;\nconst store = $getWorkflowStaticData('global');\nconst ns = $('Config1').first().json.demo ? 'demo_' : ''; // demo and live state kept apart\nstore[ns + 'threads'] = store[ns + 'threads'] || {};\n\nconst optOut = new RegExp(cfg.optOut, 'i');\nconst me = cfg.sender.email.toLowerCase();\nconst isBounce = m => /(postmaster|mailer-daemon)@/i.test(m.from || '')\n  || /^(undeliverable|delivery status notification|mail delivery failed)/i.test(m.subject || '');\nconst isAuto = m => /^(automatic reply|auto:|autoreply|out of office)/i.test(m.subject || '')\n  || /out of (the )?office/i.test(m.snippet || '');\nconst inWindow = d => cfg.sendWindow.days.includes(d.getUTCDay())\n  && d.getUTCHours() >= cfg.sendWindow.startHour && d.getUTCHours() < cfg.sendWindow.endHour;\nconst day = d => d.toISOString().slice(0, 10);\n\nconst out = [];\nfor (const { json: t } of $input.all()) {\n  const state = {\n    stage: 0, lastTouchAt: t.sentAt, sentKeys: [], status: 'active',\n    ...(store[ns + 'threads'][t.threadId] || {}), ...(t.priorState || {}),\n  };\n  const sentAt = new Date(t.sentAt);\n  const inbound = (t.messages || []).filter(m =>\n    (m.from || '').toLowerCase() !== me && new Date(m.receivedAt) >= sentAt);\n  const bounce = inbound.find(isBounce);\n  const auto = inbound.filter(m => !isBounce(m) && isAuto(m));\n  const human = inbound.filter(m => !isBounce(m) && !isAuto(m));\n  const highestSent = Math.max(0, ...state.sentKeys.map(k => Number(k.split(':').pop())));\n\n  let action, reason, nextStage = null, nextDueAt = null;\n\n  if (!['active', 'paused'].includes(state.status)) {\n    action = 'already_closed'; reason = `Closed earlier: ${state.status}`;\n  } else if (bounce) {\n    action = 'stop_bounced'; reason = `Bounced (${bounce.from})`;\n  } else if (human.some(m => optOut.test(m.snippet || ''))) {\n    action = 'stop_optout'; reason = 'Asked to be removed';\n  } else if (human.length) {\n    action = 'stop_replied'; reason = `Replied ${day(new Date(human[0].receivedAt))}`;\n  } else if (highestSent > state.stage) {\n    action = 'repair_state';\n    reason = `Follow-up ${highestSent} already went out but state said ${state.stage}. Fixed state, not resending.`;\n    state.stage = highestSent;\n    state.lastTouchAt = now.toISOString();\n  } else if (state.stage >= cfg.cadence.length) {\n    action = 'sequence_complete'; reason = `All ${cfg.cadence.length} follow-ups sent, no reply`;\n  } else {\n    const lastAuto = auto.map(m => new Date(m.receivedAt)).sort((a, b) => b - a)[0];\n    const pausedUntil = lastAuto ? new Date(lastAuto.getTime() + cfg.oooPauseDays * DAY) : null;\n    const due = new Date(new Date(state.lastTouchAt).getTime() + cfg.cadence[state.stage] * DAY);\n    const dueAt = pausedUntil && pausedUntil > due ? pausedUntil : due;\n\n    if (pausedUntil && pausedUntil > now) {\n      action = 'pause_ooo'; reason = `Out of office. Paused until ${day(pausedUntil)}`; nextDueAt = dueAt;\n    } else if (dueAt > now) {\n      action = 'wait'; reason = `Follow-up ${state.stage + 1} due ${day(dueAt)}`; nextDueAt = dueAt;\n    } else if (!inWindow(now)) {\n      action = 'hold_window'; reason = 'Due, but outside the send window';\n    } else {\n      nextStage = state.stage + 1;\n      action = 'send_followup'; reason = `Follow-up ${nextStage} of ${cfg.cadence.length}`;\n    }\n  }\n\n  out.push({ json: {\n    ...t, state, action, reason, nextStage,\n    nextDueAt: nextDueAt ? nextDueAt.toISOString() : null,\n    idempotencyKey: nextStage ? `${t.threadId}:${nextStage}` : null,\n  }});\n}\nreturn out;"
+      },
+      "id": "84e40bfe-73f4-4150-ae6f-039ffb75b627",
+      "name": "Decide Next Action1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12112,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Short, plain follow-ups, built as a raw email so Gmail keeps them in the\n// same thread on THEIR side: In-Reply-To, References, \"Re:\" subject, threadId.\nconst cfg = $('Config1').first().json;\nconst templates = {\n  1: f => `Hi ${f},\\n\\nBumping this in case it got buried. Worth a quick reply either way?\\n\\n${cfg.sender.name}`,\n  2: f => `Hi ${f},\\n\\nOne more on this. If the timing's wrong, just say and I'll leave it.\\n\\n${cfg.sender.name}`,\n  3: f => `Hi ${f},\\n\\nI'll close this off here. If it's useful later, reply to this thread and I'll pick it up.\\n\\n${cfg.sender.name}`,\n};\n// Non-English characters in headers must be encoded or they arrive garbled\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\n\nreturn $input.all().map(({ json: t }) => {\n  if (t.action !== 'send_followup') return { json: t };\n  const first = (t.to.name || '').split(' ')[0] || 'there';\n  const text = templates[t.nextStage](first);\n  const html = text.replace(/\\n/g, '<br>');\n  const subject = /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;\n  const mime = [\n    `To: ${t.to.name ? `${enc(t.to.name)} ` : ''}<${t.to.email}>`,\n    `Subject: ${enc(subject)}`,\n    `In-Reply-To: ${t.rfcMessageId}`,\n    `References: ${t.rfcMessageId}`,\n    'MIME-Version: 1.0',\n    'Content-Type: text/html; charset=UTF-8',\n    '',\n    html,\n  ].join('\\r\\n');\n  return { json: { ...t, followUp: { stage: t.nextStage, text, subject,\n    raw: Buffer.from(mime).toString('base64url') } } };\n});"
+      },
+      "id": "05bd8d56-3813-4b73-9519-984fe1444b77",
+      "name": "Build Follow-ups1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12336,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "06b34220-e475-4c85-8eec-a0c8f263820b",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4dc1c13f-ca76-4471-a580-8d01fa40fe09",
+      "name": "Demo Send?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        12560,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Stands in for the Gmail API in demo mode. Same output shape as live.\nconst cfg = $('Config1').first().json;\nreturn $input.all().map(({ json: t }) => t.action !== 'send_followup' ? { json: t } : { json: {\n  ...t,\n  delivery: {\n    status: cfg.mode === 'send' ? 'sent' : 'drafted',\n    draftId: `draft-${t.threadId}-${t.nextStage}`,\n    at: cfg.now, simulated: true,\n  },\n}});"
+      },
+      "id": "ebb7975f-8cbc-4e6a-89f2-fa9dbe067856",
+      "name": "Gmail (Simulated)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13456,
+        2960
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "f8bb2a31-d74f-40f2-bf04-644ddccb7897",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "send_followup",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6442c6ab-86a4-4221-9cf2-edcc133efe9d",
+      "name": "Needs Sending?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        12784,
+        3200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/{{ $('Config1').first().json.mode === 'send' ? 'messages/send' : 'drafts' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Config1').first().json.mode === 'send' ? { raw: $json.followUp.raw, threadId: $json.threadId } : { message: { raw: $json.followUp.raw, threadId: $json.threadId } }) }}",
+        "options": {}
+      },
+      "id": "6044bcdc-c0b4-4891-827a-4c5b2e30750e",
+      "name": "Gmail: Send or Draft in Thread1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        13008,
+        3136
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// A failed Gmail call does not advance the stage. Next run retries it.\nconst cfg = $('Config1').first().json;\nconst src = $('Needs Sending?1').item.json;\nconst res = $json;\nconst failed = !!res.error;\nreturn { json: {\n  ...src,\n  delivery: {\n    status: failed ? 'failed' : (cfg.mode === 'send' ? 'sent' : 'drafted'),\n    draftId: res.id || '',\n    error: failed ? String(res.error.message || res.error) : '',\n    at: cfg.now, simulated: false,\n  },\n}};"
+      },
+      "id": "0ad98f78-9019-4d9e-ac0d-8b1db4f8b694",
+      "name": "Mark Delivered1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13232,
+        3136
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b32e3254-2b0a-4bb4-b492-889c7af4f922",
+      "name": "Merge1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        13456,
+        3200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The only place state changes. Idempotency key goes in before the stage\n// moves, so a thread can never get the same follow-up twice.\nconst cfg = $('Config1').first().json;\nconst store = $getWorkflowStaticData('global');\nconst ns = $('Config1').first().json.demo ? 'demo_' : ''; // demo and live state kept apart\nstore[ns + 'threads'] = store[ns + 'threads'] || {};\nconst statusFor = {\n  stop_replied: 'replied', stop_optout: 'opted_out', stop_bounced: 'bounced',\n  sequence_complete: 'complete', pause_ooo: 'paused',\n};\n\nreturn $input.all().map(({ json: t }) => {\n  const s = { ...t.state, sentKeys: [...(t.state.sentKeys || [])] };\n  let result = t.action;\n\n  if (t.action === 'send_followup') {\n    if (t.delivery?.status === 'failed') {\n      result = 'send_failed_will_retry';\n    } else if (s.sentKeys.includes(t.idempotencyKey)) {\n      result = 'duplicate_blocked';\n    } else {\n      s.sentKeys.push(t.idempotencyKey);\n      s.stage = t.nextStage;\n      s.lastTouchAt = t.delivery.at;\n      result = `${t.delivery.status}_followup_${t.nextStage}`;\n    }\n  }\n\n  s.status = statusFor[t.action] || (t.action === 'already_closed' ? s.status : 'active');\n  s.updatedAt = cfg.now;\n  store[ns + 'threads'][t.threadId] = s;\n\n  return { json: {\n    thread: t.threadId, to: t.to.email, subject: t.subject,\n    result, reason: t.reason, stage: s.stage, status: s.status,\n    nextDueAt: t.nextDueAt || '', draftId: t.delivery?.draftId || '',\n    preview: t.followUp?.text || '',\n  }};\n});"
+      },
+      "id": "06e3efbf-af90-4b3e-8a2f-7975fbfe1846",
+      "name": "Record State1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13680,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst results = {};\nfor (const r of rows) results[r.result] = (results[r.result] || 0) + 1;\nreturn [{ json: { ranAt: $('Config1').first().json.now, threads: rows.length, results } }];"
+      },
+      "id": "aa28f3f3-69d2-4702-a76c-2f213a8be341",
+      "name": "Run Summary1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13904,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "395ce2ac-5c18-42e1-a98c-9da62b2ed86a",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "13ecf3a4-66e5-4d69-8139-49b568c2ca14",
+      "name": "In: Demo Data?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        10768,
+        3584
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Eleven threads in your inbox. Each hits a different rule.\nconst cfg = $('Config1').first().json;\nconst me = cfg.sender.email;\nconst now = new Date(cfg.now).getTime();\nconst hrs = h => new Date(now - h * 36e5).toISOString();\nconst msg = (id, fromName, fromEmail, hoursAgo, subject, snippet, extra = {}) => ({\n  id, from: { name: fromName, email: fromEmail }, receivedAt: hrs(hoursAgo), subject, snippet,\n  headers: {}, labels: fromEmail === me ? ['SENT'] : ['INBOX'], webLink: '#', ...extra,\n});\nconst thr = (id, messages, priorState = null) => ({ json: { threadId: id, messages, priorState } });\n\nreturn [\n  // Client question, 30h, no reply -> overdue\n  thr('in-001', [msg('m-001', 'Sarah Cole', 'sarah@brightco.com', 30, 'Quote for the reporting build',\n    'Hi, can you send over a quote for the reporting build? We want to start next month.')]),\n  // Receipt from a no-reply address -> ignored\n  thr('in-002', [msg('m-002', 'Stripe', 'no-reply@stripe.com', 40, 'Your receipt', 'Payment received.')]),\n  // Newsletter in Promotions with List-Unsubscribe -> ignored\n  thr('in-003', [msg('m-003', 'SaaS Weekly', 'news@saasweekly.io', 50, 'This week in SaaS',\n    'Top stories this week...', { headers: { 'list-unsubscribe': '<mailto:unsub@saasweekly.io>' },\n    labels: ['INBOX', 'CATEGORY_PROMOTIONS'] })]),\n  // They emailed, you replied -> nothing to do\n  thr('in-004', [\n    msg('m-004', 'Raj Patel', 'raj@patelbuild.co.uk', 20, 'Site visit', 'Are you free Thursday?'),\n    msg('m-004b', 'You', me, 18, 'Re: Site visit', 'Thursday works.'),\n  ]),\n  // You replied, then they came back -> waiting on you again\n  thr('in-005', [\n    msg('m-005', 'Amy Fox', 'amy@foxmedia.com', 30, 'Workflow access', 'Can you get into n8n?'),\n    msg('m-005b', 'You', me, 28, 'Re: Workflow access', 'Yes, in now.'),\n    msg('m-005c', 'Amy Fox', 'amy@foxmedia.com', 6, 'Re: Workflow access', 'Great. Which credentials do you need from us?'),\n  ]),\n  // \"Thanks!\" -> no reply needed\n  thr('in-006', [\n    msg('m-006a', 'You', me, 30, 'Invoice attached', 'Invoice attached.'),\n    msg('m-006', 'Dan Reid', 'dan@reidco.com', 26, 'Re: Invoice attached', 'Thanks!'),\n  ]),\n  // Calendar response -> ignored\n  thr('in-007', [msg('m-007', 'Chris Lowe', 'chris@lowepartners.com', 30, 'Accepted: Tuesday call', '')]),\n  // VIP, 80h -> critical, top of list\n  thr('in-008', [msg('m-008', 'Helen Marsh', 'helen@keyaccount.com', 80, 'Contract renewal',\n    'We need your sign-off on the renewal terms before Friday. Can you confirm?')]),\n  // Labelled \"No Reply Needed\" -> snoozed\n  thr('in-009', [msg('m-009', 'Leo Grant', 'leo@grantco.com', 40, 'FYI: new office address',\n    'Just so you have it for your records.', { labels: ['INBOX', 'No Reply Needed'] })]),\n  // Already reminded at \"overdue\" -> don't nag again\n  thr('in-010', [msg('m-010', 'Nina Brooks', 'nina@brooksltd.com', 30, 'Next steps', 'What are the next steps from here?')],\n    { reminded: ['m-010:overdue'] }),\n  // Arrived an hour ago -> fresh, leave it\n  thr('in-011', [msg('m-011', 'Omar Said', 'omar@saidtech.com', 1, 'Quick one', 'Do you do Make.com as well as n8n?')]),\n];"
+      },
+      "id": "a2bd6e53-5e0e-4542-994b-64a4e4791d04",
+      "name": "In: Sample Inbox1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11664,
+        3392
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=in:inbox newer_than:{{ $('Config1').first().json.inbound.lookbackDays }}d -category:promotions -category:social -category:forums -label:{{ $('Config1').first().json.inbound.ignoreLabel.toLowerCase().replace(/[\\s\\/]+/g, '-') }}"
+            },
+            {
+              "name": "maxResults",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}"
+            }
+          }
+        }
+      },
+      "id": "9e5bc899-6aeb-4562-bf59-0262e6d44c8c",
+      "name": "Gmail: Find Inbox1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10992,
+        3680
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The search returns message IDs. We only need each thread once.\nconst ids = [...new Set($input.all().flatMap(i => (i.json.messages || []).map(m => m.threadId)))];\nreturn ids.map(threadId => ({ json: { threadId } }));"
+      },
+      "id": "e4d1f0c4-2e4d-4948-b69f-761e4a7628bb",
+      "name": "In: Group Threads1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11216,
+        3680
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/threads/{{ $json.threadId }}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence&metadataHeaders=Auto-Submitted",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "options": {}
+      },
+      "id": "56e70945-4a86-4451-b766-d022b3a3616d",
+      "name": "Gmail: Get Inbound Thread1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11440,
+        3680
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const header = (m, name) => (m.payload?.headers || []).find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';\nconst addr = s => { const x = /^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*$/.exec(s || ''); return x\n  ? { name: x[1].trim(), email: x[2].trim().toLowerCase() } : { name: '', email: (s || '').trim().toLowerCase() }; };\nconst unescape = s => (s || '').replace(/&#39;/g, \"'\").replace(/&quot;/g, '\"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\nconst when = m => new Date(Number(m.internalDate)).toISOString();\n\n// Gmail thread -> the shape Triage expects. Headers become a lowercase map.\nconst out = [];\nfor (const { json: th } of $input.all()) {\n  if (th.error || !th.messages) continue;\n  out.push({ json: {\n    threadId: th.id, priorState: null,\n    messages: th.messages.map(m => {\n      const f = addr(header(m, 'From'));\n      return {\n        id: m.id, from: f, receivedAt: when(m),\n        subject: header(m, 'Subject'), snippet: unescape(m.snippet),\n        headers: Object.fromEntries((m.payload?.headers || []).map(h => [h.name.toLowerCase(), h.value])),\n        labels: m.labelIds || [], webLink: `https://mail.google.com/mail/u/0/#all/${th.id}`,\n      };\n    }),\n  }});\n}\nreturn out;"
+      },
+      "id": "0b147ee1-8447-40d5-9d5d-60d77aa80c55",
+      "name": "In: Build Threads1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11664,
+        3680
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Is this thread waiting on you? Rules run cheapest-first.\nconst cfg = $('Config1').first().json;\nconst c = cfg.inbound;\nconst now = new Date(cfg.now);\nconst me = cfg.sender.email.toLowerCase();\nconst store = $getWorkflowStaticData('global');\nconst ns = $('Config1').first().json.demo ? 'demo_' : ''; // demo and live state kept apart\nstore[ns + 'inbound'] = store[ns + 'inbound'] || {};\n\nconst automated = /(^|[.\\-_])(no-?reply|donotreply|do-not-reply|notifications?|mailer-daemon|postmaster|alerts?)@/i;\nconst calendar = /^(accepted|declined|tentative|invitation|updated invitation|canceled|cancelled):/i;\nconst autoReply = m => /^(automatic reply|auto:|autoreply|out of office)/i.test(m.subject) || /out of (the )?office/i.test(m.snippet);\nconst bulkCats = ['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_FORUMS'];\nconst bulk = m => m.headers['list-unsubscribe'] || /bulk|list/i.test(m.headers['precedence'] || '')\n  || (m.headers['auto-submitted'] && m.headers['auto-submitted'] !== 'no')\n  || m.labels.some(l => bulkCats.includes(l));\nconst thanksOnly = m => m.snippet.trim().length < 60 && !m.snippet.includes('?')\n  && /^(thanks|thank you|cheers|great|perfect|sounds good|got it|will do|ok|okay)\\b/i.test(m.snippet.trim());\nconst tierFor = h => h >= c.criticalHours ? 'critical' : h >= c.overdueHours ? 'overdue' : h >= c.warnHours ? 'due_soon' : null;\nconst weight = { critical: 300, overdue: 200, due_soon: 100 };\n\nreturn $input.all().map(({ json: t }) => {\n  const msgs = [...t.messages].sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt));\n  const last = msgs[msgs.length - 1];\n  const reminded = [...(store[ns + 'inbound'][t.threadId]?.reminded || []), ...(t.priorState?.reminded || [])];\n  const base = { threadId: t.threadId, from: last.from, subject: last.subject,\n    receivedAt: last.receivedAt, webLink: last.webLink, preview: last.snippet };\n  const done = (action, reason) => ({ json: { ...base, action, reason } });\n\n  if (last.labels.includes('SENT') || last.from.email.toLowerCase() === me) return done('replied', 'Last message is yours');\n  if (automated.test(last.from.email)) return done('ignored_automated', `Automated sender (${last.from.email})`);\n  if (bulk(last)) return done('ignored_bulk', 'Newsletter or bulk mail');\n  if (calendar.test(last.subject)) return done('ignored_calendar', 'Calendar response');\n  if (autoReply(last)) return done('ignored_autoreply', 'Auto-reply');\n  if (last.labels.includes(c.ignoreLabel)) return done('snoozed', `Labelled \"${c.ignoreLabel}\"`);\n  if (thanksOnly(last)) return done('no_reply_needed', `Just \"${last.snippet.trim()}\"`);\n\n  const hours = Math.floor((now - new Date(last.receivedAt)) / 36e5);\n  const tier = tierFor(hours);\n  if (!tier) return done('fresh', `${hours}h old. Due soon at ${c.warnHours}h`);\n\n  const key = `${last.id}:${tier}`;\n  if (reminded.includes(key)) return done('already_reminded', `Already reminded at ${tier}`);\n\n  const vip = c.vipDomains.some(d => last.from.email.endsWith('@' + d));\n  const question = last.snippet.includes('?');\n  return { json: { ...base, action: 'remind', tier, hours, vip, question, reminderKey: key,\n    priority: weight[tier] + (vip ? 50 : 0) + (question ? 10 : 0) + Math.min(hours, 99) / 100,\n    reason: `${tier.replace('_', ' ')}: ${hours}h${vip ? ', VIP' : ''}${question ? ', asked a question' : ''}` } };\n});"
+      },
+      "id": "d8f17660-95f3-4fcb-8f5e-0bf1fe0ecc62",
+      "name": "In: Triage1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11888,
+        3584
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per thread, for a sheet or the execution view.\nconst rows = $input.all().map(i => i.json);\nconst results = {};\nfor (const r of rows) results[r.action] = (results[r.action] || 0) + 1;\nreturn [\n  { json: { ranAt: $('Config1').first().json.now, threads: rows.length, results } },\n  ...rows.map(r => ({ json: { thread: r.threadId, from: r.from.email, subject: r.subject,\n    action: r.action, reason: r.reason } })),\n];"
+      },
+      "id": "57475579-e2d5-4f38-b8d7-6a6077a5e339",
+      "name": "In: Log1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12112,
+        3680
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One email to you, worst first. Nothing to remind -> nothing sent.\nconst cfg = $('Config1').first().json;\nconst items = $input.all().map(i => i.json).filter(r => r.action === 'remind')\n  .sort((a, b) => b.priority - a.priority);\nif (!items.length) return [];\n\nconst label = { critical: 'Critical', overdue: 'Overdue', due_soon: 'Due soon' };\nconst row = r => `<li><b>${r.from.name || r.from.email}</b>: <a href=\"${r.webLink}\">${r.subject}</a> `\n  + `(${r.hours}h${r.vip ? ', VIP' : ''}${r.question ? ', question' : ''})</li>`;\nconst sections = ['critical', 'overdue', 'due_soon']\n  .map(t => items.filter(r => r.tier === t))\n  .filter(g => g.length)\n  .map(g => `<h3>${label[g[0].tier]}</h3><ul>${g.map(row).join('')}</ul>`).join('');\n\nconst n = items.length;\nconst subject = `${n} email${n === 1 ? '' : 's'} waiting on you`;\nconst html = `<p>These are waiting on a reply from you.</p>${sections}`\n  + `<p style=\"color:#888\">Label an email \"${cfg.inbound.ignoreLabel}\" to stop reminders for it.</p>`;\n// Raw email, sent the same way as the follow-ups\nconst enc = s => /[^\\x00-\\x7F]/.test(s) ? `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=` : s;\nconst mime = [`To: <${cfg.sender.email}>`, `Subject: ${enc(subject)}`, 'MIME-Version: 1.0',\n  'Content-Type: text/html; charset=UTF-8', '', html].join('\\r\\n');\nreturn [{ json: {\n  to: cfg.sender.email,\n  subject, html,\n  raw: Buffer.from(mime).toString('base64url'),\n  text: items.map(r => `[${label[r.tier]}] ${r.from.name}: ${r.subject} (${r.hours}h)`).join('\\n'),\n  reminders: items.map(r => ({ threadId: r.threadId, key: r.reminderKey })),\n}}];"
+      },
+      "id": "8eedb2d2-2995-4567-b64c-a51abfc341b4",
+      "name": "In: Build Digest1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12112,
+        3488
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "3b7cd6d8-c05c-4f55-8374-5743ddaca10e",
+              "leftValue": "={{ $('Config1').first().json.demo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2444925f-0377-4e3a-8057-80f36329890c",
+      "name": "In: Demo Send?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        12336,
+        3488
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo stand-in for sending the digest.\nreturn [{ json: { ...$input.first().json, delivery: { status: 'sent', simulated: true } } }];"
+      },
+      "id": "775aa7fc-b5c3-430c-b1b1-301dff3864b6",
+      "name": "In: Digest (Simulated)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12560,
+        3392
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "gmailOAuth2",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw: $json.raw }) }}",
+        "options": {}
+      },
+      "id": "db030c45-d9c4-47f6-ae26-8b0f8d988dae",
+      "name": "Gmail: Send Digest1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        12560,
+        3584
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "838f0a08-5b4c-42a6-af7f-55e60f506bce",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reminders only count once the digest has actually gone out.\n// Failed send -> nothing saved -> same reminders go out next run.\nconst digest = $('In: Build Digest1').first().json;\nconst res = $input.first().json;\nconst failed = !!res.error;\nconst store = $getWorkflowStaticData('global');\nconst ns = $('Config1').first().json.demo ? 'demo_' : ''; // demo and live state kept apart\nstore[ns + 'inbound'] = store[ns + 'inbound'] || {};\nif (!failed) {\n  for (const r of digest.reminders) {\n    const s = store[ns + 'inbound'][r.threadId] || { reminded: [] };\n    if (!s.reminded.includes(r.key)) s.reminded.push(r.key);\n    store[ns + 'inbound'][r.threadId] = s;\n  }\n}\nreturn [{ json: { digest: failed ? 'failed_will_retry' : 'sent', subject: digest.subject,\n  reminders: digest.reminders.length, error: failed ? String(res.error.message || res.error) : '', body: digest.text } }];"
+      },
+      "id": "8d262e0f-c834-4e28-b35f-ff1526fef691",
+      "name": "In: Commit Reminders1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12784,
+        3488
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every Hour (Live)1": {
+      "main": [
+        [
+          {
+            "node": "Config1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "In: Demo Data?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config1": {
+      "main": [
+        [
+          {
+            "node": "Demo Data?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Data?1": {
+      "main": [
+        [
+          {
+            "node": "Sample Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: Find Labelled Sent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Threads1": {
+      "main": [
+        [
+          {
+            "node": "Decide Next Action1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Find Labelled Sent1": {
+      "main": [
+        [
+          {
+            "node": "Group Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Threads1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Thread1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Thread1": {
+      "main": [
+        [
+          {
+            "node": "Build Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Threads1": {
+      "main": [
+        [
+          {
+            "node": "Decide Next Action1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Next Action1": {
+      "main": [
+        [
+          {
+            "node": "Build Follow-ups1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Follow-ups1": {
+      "main": [
+        [
+          {
+            "node": "Demo Send?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Send?1": {
+      "main": [
+        [
+          {
+            "node": "Gmail (Simulated)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Sending?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail (Simulated)1": {
+      "main": [
+        [
+          {
+            "node": "Record State1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Sending?1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Send or Draft in Thread1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Gmail: Send or Draft in Thread1": {
+      "main": [
+        [
+          {
+            "node": "Mark Delivered1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Delivered1": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Record State1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record State1": {
+      "main": [
+        [
+          {
+            "node": "Run Summary1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Demo Data?1": {
+      "main": [
+        [
+          {
+            "node": "In: Sample Inbox1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: Find Inbox1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Sample Inbox1": {
+      "main": [
+        [
+          {
+            "node": "In: Triage1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Find Inbox1": {
+      "main": [
+        [
+          {
+            "node": "In: Group Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Group Threads1": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Get Inbound Thread1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Get Inbound Thread1": {
+      "main": [
+        [
+          {
+            "node": "In: Build Threads1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Build Threads1": {
+      "main": [
+        [
+          {
+            "node": "In: Triage1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Triage1": {
+      "main": [
+        [
+          {
+            "node": "In: Log1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "In: Build Digest1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Build Digest1": {
+      "main": [
+        [
+          {
+            "node": "In: Demo Send?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Demo Send?1": {
+      "main": [
+        [
+          {
+            "node": "In: Digest (Simulated)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail: Send Digest1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "In: Digest (Simulated)1": {
+      "main": [
+        [
+          {
+            "node": "In: Commit Reminders1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Send Digest1": {
+      "main": [
+        [
+          {
+            "node": "In: Commit Reminders1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7304e14d-089f-47be-a5ba-c63204bbeba5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "3ukz2CwbaQBCIvgn",
+  "tags": []
+}

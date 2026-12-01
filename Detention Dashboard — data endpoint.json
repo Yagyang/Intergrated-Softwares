@@ -1,0 +1,2575 @@
+{
+  "name": "Detention Dashboard — data endpoint",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stop-event",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "300f32e8-04d9-4c2a-90e5-bdcfd827f941",
+      "name": "Stop event received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        30560,
+        10288
+      ],
+      "webhookId": "stop-event"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "7f1cf7b6-4890-4ecf-95a3-ec65cd7a4318",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        30784,
+        10288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalise whatever sent the event into one shape. Handles a single webhook\n// call or a batch from the test harness.\n\nconst clean = s => String(s ?? '').trim();\nconst lower = s => clean(s).toLowerCase();\n\nreturn $input.all().map(item => {\n  const b = item.json.body || item.json;\n\n  const type = lower(b.event_type || b.type);\n  const occurred = clean(b.occurred_at || b.timestamp);\n  const loadId = clean(b.load_id || b.load || b.reference).toUpperCase();\n\n  const occurredMs = new Date(occurred).getTime();\n  const loggedMs = Date.now();\n  const logLagMin = Number.isFinite(occurredMs) ? Math.round((loggedMs - occurredMs) / 60000) : null;\n\n  return { json: {\n    event_key: [loadId, type, occurred].join('|'),\n    load_id: loadId,\n    event_type: type,\n    occurred_at: occurred,\n    logged_at: new Date(loggedMs).toISOString(),\n    log_lag_min: logLagMin,\n    source: clean(b.source) || 'unknown',\n    recorded_by: clean(b.recorded_by || b.driver || b.user),\n    raw: JSON.stringify(b).slice(0, 4000)\n  }};\n});"
+      },
+      "id": "a2a30e80-02c7-4c63-a10c-bf22580c535f",
+      "name": "Normalise the event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        31008,
+        10192
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "options": {}
+      },
+      "id": "0784e99a-736d-4934-b0cd-1a685792c553",
+      "name": "Read loads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        31232,
+        10096
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1268165126,
+          "mode": "list",
+          "cachedResultName": "Customer_terms",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1268165126"
+        },
+        "options": {}
+      },
+      "id": "26a5aa14-cbfa-4990-9a2b-aa279ce20a14",
+      "name": "Read customer terms",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        31232,
+        10288
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Find the load, find the terms, and refuse to proceed on anything doubtful.\n\nconst events = $('Normalise the event').all().map(i => i.json);\nconst loads  = $('Read loads').all().map(i => i.json);\nconst terms  = $('Read customer terms').all().map(i => i.json);\n\nconst clean = s => String(s == null ? '' : s).trim();\nconst lower = s => clean(s).toLowerCase();\nconst ms    = s => new Date(s).getTime();\n\nconst out = [];\n\n// Arrivals before departures, then by time, so a departure that happened\n// before its own arrival still finds it and is held for the right reason.\nconst rank = e => (e.event_type === 'arrival' ? 0 : 1);\nconst ordered = [...events].sort((a, b) =>\n  rank(a) - rank(b) || ms(a.occurred_at) - ms(b.occurred_at));\n\n// Working copy, so two events on the same load in one batch see each other.\nconst state = new Map(loads.map(l => [clean(l.load_id).toUpperCase(), { ...l }]));\n\nfor (const e of ordered) {\n  const key = clean(e.load_id).toUpperCase();\n  const load = state.get(key);\n  const problems = [];\n\n  if (!load) problems.push('no load found for ' + e.load_id);\n  if (['arrival','departure'].indexOf(e.event_type) === -1) problems.push('unknown event type: ' + e.event_type);\n  if (!e.occurred_at || Number.isNaN(ms(e.occurred_at))) problems.push('timestamp missing or unreadable');\n\n  if (load) {\n    if (e.event_type === 'arrival' && clean(load.arrival_at)) {\n      problems.push('arrival already recorded as ' + load.arrival_at);\n    }\n    if (e.event_type === 'departure' && clean(load.departure_at)) {\n      problems.push('departure already recorded, load is closed');\n    }\n    if (e.event_type === 'departure' && !clean(load.arrival_at)) {\n      problems.push('departure received with no arrival on the load');\n    }\n  }\n\n  const t = load ? terms.find(x => lower(x.customer) === lower(load.customer)) : null;\n  if (load && !t) problems.push('no contract terms on file for ' + load.customer);\n\n  const stopType  = lower(load ? load.stop_type : '') || 'delivery';\n  const freeField = stopType === 'pickup' ? 'free_minutes_pickup' : 'free_minutes_delivery';\n\n  if (load && problems.length === 0) {\n    if (e.event_type === 'arrival')   load.arrival_at   = e.occurred_at;\n    if (e.event_type === 'departure') load.departure_at = e.occurred_at;\n  }\n\n  out.push({ json: Object.assign({}, e, {\n    ok: problems.length === 0,\n    problems: problems.join(' | '),\n    customer: load ? load.customer : null,\n    stop_type: stopType,\n    agreed_rate: Number((load && load.agreed_rate) || 0),\n    existing_arrival: e.event_type === 'departure' ? (clean(load && load.arrival_at) || null) : null,\n    detention_clause: lower(t && t.detention_clause) === 'yes',\n    free_minutes: Number((t && t[freeField]) || (t && t.free_minutes_delivery) || 0),\n    rate_per_hour: Number((t && t.rate_per_hour) || 0),\n    rounding_minutes: Number((t && t.rounding_minutes) || 15),\n    cap_hours: Number((t && t.cap_hours) || 0)\n  })});\n}\n\nconsole.log(JSON.stringify({\n  events_in: events.length,\n  loads_read: loads.length,\n  terms_read: terms.length,\n  out: out.length,\n  outcomes: out.map(o => o.json.load_id + ' ' + o.json.event_type + ' -> ' + (o.json.ok ? 'ok' : o.json.problems))\n}, null, 1));\n\nreturn out;"
+      },
+      "id": "bd709eb5-6ea8-4051-bb9c-146b7fefb2d6",
+      "name": "Match and validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        31456,
+        10288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "v1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4de4508d-695a-484b-bfdd-5549e76fac4e",
+      "name": "Usable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        31680,
+        10288
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1833795510,
+          "mode": "list",
+          "cachedResultName": "exceptions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1833795510"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event_key",
+              "displayName": "event_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "load_id",
+              "displayName": "load_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "occurred_at",
+              "displayName": "occurred_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "logged_at",
+              "displayName": "logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recorded_by",
+              "displayName": "recorded_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "problems",
+              "displayName": "problems",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "raw",
+              "displayName": "raw",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "log_lag_min",
+              "displayName": "log_lag_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ok",
+              "displayName": "ok",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stop_type",
+              "displayName": "stop_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_rate",
+              "displayName": "agreed_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "existing_arrival",
+              "displayName": "existing_arrival",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_clause",
+              "displayName": "detention_clause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "free_minutes",
+              "displayName": "free_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rate_per_hour",
+              "displayName": "rate_per_hour",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rounding_minutes",
+              "displayName": "rounding_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cap_hours",
+              "displayName": "cap_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "61b22edc-6a4f-4c38-91f9-b8aff1933bba",
+      "name": "Exception for a human",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        31904,
+        10192
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event_type }}",
+                    "rightValue": "arrival",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "arrival"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event_type }}",
+                    "rightValue": "departure",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "departure"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c5b96d38-8ad9-4287-9be1-4be026cb02f8",
+      "name": "Arrival or departure?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        31904,
+        10384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Arrival opens the clock. The charge is accruing from here whether or not\n// anyone looks at it, and the 15 minute monitor picks it up.\n\nreturn $input.all().map(item => {\n  const e = item.json;\n  const freeEndsAt = new Date(new Date(e.occurred_at).getTime() + e.free_minutes * 60000).toISOString();\n\n  return { json: {\n    load_id: e.load_id,\n    customer: e.customer,\n    stop_type: e.stop_type,\n    status: 'on_site',\n    arrival_at: e.occurred_at,\n    arrival_source: e.source,\n    arrival_logged_at: e.logged_at,\n    arrival_log_lag_min: e.log_lag_min,\n    free_ends_at: freeEndsAt,\n    terms_free_minutes: e.free_minutes,\n    terms_rate_per_hour: e.rate_per_hour,\n    terms_rounding_minutes: e.rounding_minutes,\n    terms_cap_hours: e.cap_hours,\n    terms_clause: e.detention_clause ? 'yes' : 'no',\n    alert_state: 'none',\n    charge_status: '',\n    updated_at: new Date().toISOString()\n  }};\n});"
+      },
+      "id": "6974ce42-42d6-40cc-acfe-df75fc9b9543",
+      "name": "Open the clock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32128,
+        10288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Departure closes the clock and prices it.\n//\n//   on site  = departure - arrival\n//   billable = on site - free time, rounded per contract, capped per contract\n//   charge   = billable x rate\n//\n// Anything doubtful is held rather than invoiced.\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const e = item.json;\n  const now = new Date().toISOString();\n\n  const held = reason => ({ json: {\n    load_id: e.load_id, customer: e.customer, status: 'held', charge_status: 'held',\n    departure_at: e.occurred_at, departure_source: e.source, departure_logged_at: e.logged_at,\n    hold_reason: reason, updated_at: now\n  }});\n\n  const arrival = new Date(e.existing_arrival);\n  const departure = new Date(e.occurred_at);\n\n  if (isNaN(arrival) || isNaN(departure)) { out.push(held('arrival or departure timestamp unreadable')); continue; }\n\n  const onSite = Math.round((departure - arrival) / 60000);\n\n  if (onSite < 0)          { out.push(held(`departure is ${Math.abs(onSite)} minutes before arrival, almost always a date typed wrong`)); continue; }\n  if (onSite > 24 * 60)    { out.push(held(`${(onSite/60).toFixed(1)} hours on site, needs confirming before it goes near an invoice`)); continue; }\n  if (!e.detention_clause) { out.push(held(`${e.customer} has no detention clause on file, so nothing can be charged`)); continue; }\n  if (!e.rate_per_hour)    { out.push(held('no hourly rate on the contract terms')); continue; }\n\n  const over = Math.max(0, onSite - e.free_minutes);\n\n  if (over === 0) {\n    out.push({ json: {\n      load_id: e.load_id, customer: e.customer, status: 'closed', charge_status: 'within_free',\n      departure_at: e.occurred_at, departure_source: e.source, departure_logged_at: e.logged_at,\n      on_site_minutes: onSite, detention_minutes: 0, detention_charge: 0,\n      agreed_rate: e.agreed_rate, invoice_total: e.agreed_rate,\n      invoice_line_ready: 'no charge',\n      evidence: `arrived ${e.existing_arrival} · departed ${e.occurred_at} · ${(onSite/60).toFixed(2)}h on site, within ${(e.free_minutes/60).toFixed(2)}h free`,\n      updated_at: now\n    }});\n    continue;\n  }\n\n  const step = e.rounding_minutes > 1 ? e.rounding_minutes : 1;\n  const rounded = Math.ceil(over / step) * step;\n  const capped = e.cap_hours > 0 ? Math.min(rounded, e.cap_hours * 60) : rounded;\n  const hours = capped / 60;\n  const charge = Math.round(hours * e.rate_per_hour * 100) / 100;\n\n  // a timestamp typed in the next day is worth less in a dispute than one logged live\n  const lag = Math.max(e.log_lag_min || 0, e.arrival_log_lag_min || 0);\n  const confidence = lag > 720 ? 'low' : lag > 120 ? 'medium' : 'high';\n\n  out.push({ json: {\n    load_id: e.load_id,\n    customer: e.customer,\n    status: 'closed',\n    charge_status: confidence === 'low' ? 'review' : 'ready',\n    departure_at: e.occurred_at,\n    departure_source: e.source,\n    departure_logged_at: e.logged_at,\n    on_site_minutes: onSite,\n    detention_minutes: capped,\n    detention_hours: hours,\n    detention_rate: e.rate_per_hour,\n    detention_charge: charge,\n    cap_applied: e.cap_hours > 0 && rounded > e.cap_hours * 60 ? 'yes' : 'no',\n    agreed_rate: e.agreed_rate,\n    invoice_total: Math.round((e.agreed_rate + charge) * 100) / 100,\n    invoice_line_ready: `Detention, ${hours.toFixed(2)} hr @ ${e.rate_per_hour}/hr`,\n    evidence_confidence: confidence,\n    evidence: [\n      `arrived ${e.existing_arrival} (${e.source})`,\n      `departed ${e.occurred_at} (${e.source})`,\n      `${(onSite/60).toFixed(2)}h on site, ${(e.free_minutes/60).toFixed(2)}h free`,\n      `${(over/60).toFixed(2)}h over, rounded to ${hours.toFixed(2)}h at ${step} min`,\n      `${hours.toFixed(2)}h x ${e.rate_per_hour} = ${charge}`\n    ].join(' · '),\n    updated_at: now\n  }});\n}\n\nreturn out;"
+      },
+      "id": "21e81629-8428-41a0-b1d6-d5a4537f81b8",
+      "name": "Close the clock and price it",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32128,
+        10480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "load_id"
+          ],
+          "schema": [
+            {
+              "id": "load_id",
+              "displayName": "load_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stop_type",
+              "displayName": "stop_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "origin",
+              "displayName": "origin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "destination",
+              "displayName": "destination",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_rate",
+              "displayName": "agreed_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_at",
+              "displayName": "arrival_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_source",
+              "displayName": "arrival_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_logged_at",
+              "displayName": "arrival_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_log_lag_min",
+              "displayName": "arrival_log_lag_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "free_ends_at",
+              "displayName": "free_ends_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_at",
+              "displayName": "departure_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_source",
+              "displayName": "departure_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_logged_at",
+              "displayName": "departure_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_free_minutes",
+              "displayName": "terms_free_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rate_per_hour",
+              "displayName": "terms_rate_per_hour",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rounding_minutes",
+              "displayName": "terms_rounding_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_cap_hours",
+              "displayName": "terms_cap_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_clause",
+              "displayName": "terms_clause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "on_site_minutes",
+              "displayName": "on_site_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_minutes",
+              "displayName": "accruing_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_charge",
+              "displayName": "accruing_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "alert_state",
+              "displayName": "alert_state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_checked_at",
+              "displayName": "last_checked_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_minutes",
+              "displayName": "detention_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_hours",
+              "displayName": "detention_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_rate",
+              "displayName": "detention_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_charge",
+              "displayName": "detention_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cap_applied",
+              "displayName": "cap_applied",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_line_ready",
+              "displayName": "invoice_line_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "charge_status",
+              "displayName": "charge_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence_confidence",
+              "displayName": "evidence_confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence",
+              "displayName": "evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hold_reason",
+              "displayName": "hold_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "13f24165-40b3-4b13-82a2-4f5c831a8184",
+      "name": "Update the load",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        32352,
+        10384
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 519956501,
+          "mode": "list",
+          "cachedResultName": "invoice_lines",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=519956501"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "load_id",
+              "displayName": "load_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "line_description",
+              "displayName": "line_description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "line_amount",
+              "displayName": "line_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "linehaul",
+              "displayName": "linehaul",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "evidence",
+              "displayName": "evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ready_at",
+              "displayName": "ready_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "921f9006-91ff-454f-999e-1968f6d98b6f",
+      "name": "Queue it for invoicing",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        32560,
+        10384
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "010b9571-df07-4fdc-87dd-4a12b52d352f",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        30048,
+        10608
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "options": {}
+      },
+      "id": "5f1b4a7d-895f-47ef-8a16-41929b9a65fe",
+      "name": "Read loads on site",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30272,
+        10608
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Detention does not wait for the job to finish. The clock started at arrival,\n// so the charge is already known while the truck is still there.\n\nconst rows = $input.all().map(i => i.json).filter(r => String(r.status).trim() === 'on_site');\nconst now = Date.now();\nconst alerts = [];\nconst updates = [];\n\nfor (const r of rows) {\n  const arr = new Date(r.arrival_at);\n  if (isNaN(arr)) continue;\n\n  const free = Number(r.terms_free_minutes || 0);\n  const rate = Number(r.terms_rate_per_hour || 0);\n  const step = Number(r.terms_rounding_minutes || 15);\n  const cap  = Number(r.terms_cap_hours || 0);\n\n  const onSite = Math.round((now - arr) / 60000);\n  const over = Math.max(0, onSite - free);\n  const rounded = over === 0 ? 0 : Math.ceil(over / (step > 1 ? step : 1)) * (step > 1 ? step : 1);\n  const capped = cap > 0 ? Math.min(rounded, cap * 60) : rounded;\n  const accruing = Math.round((capped / 60) * rate * 100) / 100;\n\n  const minsToFree = free - onSite;\n  const state = String(r.alert_state || 'none');\n\n  let next = state;\n  if (over > 0 && state !== 'over' && state !== 'escalated') next = 'over';\n  else if (minsToFree > 0 && minsToFree <= 30 && state === 'none') next = 'warned';\n  if (cap > 0 && capped >= cap * 60 && state !== 'escalated') next = 'escalated';\n\n  if (next !== state) {\n    alerts.push({\n      load_id: r.load_id, customer: r.customer, stop_type: r.stop_type,\n      arrival_at: r.arrival_at, on_site_minutes: onSite,\n      state: next,\n      message: next === 'warned'\n        ? `${minsToFree} minutes of free time left at ${r.customer}`\n        : next === 'escalated'\n          ? `${r.customer} has hit the ${cap}h cap, detention stops accruing at ${accruing}`\n          : `Free time gone at ${r.customer}, detention now accruing at ${rate} an hour`\n    });\n  }\n\n  updates.push({\n    load_id: r.load_id,\n    on_site_minutes: onSite,\n    accruing_minutes: capped,\n    accruing_charge: accruing,\n    alert_state: next,\n    last_checked_at: new Date(now).toISOString()\n  });\n}\n\nconsole.log(JSON.stringify({ on_site: rows.length, alerts: alerts.length }));\nreturn [{ json: { alerts, updates, on_site: rows.length, checked_at: new Date(now).toISOString() } }];"
+      },
+      "id": "07b62307-bd53-4c45-a0e5-d17e1846abfa",
+      "name": "Work out live accrual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30496,
+        10608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return ($json.updates || []).map(json => ({ json }));"
+      },
+      "id": "e1e6b160-f45b-4bdf-b0b1-873ccf82a7bd",
+      "name": "One row per load",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30720,
+        10512
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "load_id"
+          ],
+          "schema": [
+            {
+              "id": "load_id",
+              "displayName": "load_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stop_type",
+              "displayName": "stop_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "origin",
+              "displayName": "origin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "destination",
+              "displayName": "destination",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_rate",
+              "displayName": "agreed_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_at",
+              "displayName": "arrival_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_source",
+              "displayName": "arrival_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_logged_at",
+              "displayName": "arrival_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_log_lag_min",
+              "displayName": "arrival_log_lag_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "free_ends_at",
+              "displayName": "free_ends_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_at",
+              "displayName": "departure_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_source",
+              "displayName": "departure_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_logged_at",
+              "displayName": "departure_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_free_minutes",
+              "displayName": "terms_free_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rate_per_hour",
+              "displayName": "terms_rate_per_hour",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rounding_minutes",
+              "displayName": "terms_rounding_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_cap_hours",
+              "displayName": "terms_cap_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_clause",
+              "displayName": "terms_clause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "on_site_minutes",
+              "displayName": "on_site_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_minutes",
+              "displayName": "accruing_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_charge",
+              "displayName": "accruing_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "alert_state",
+              "displayName": "alert_state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_checked_at",
+              "displayName": "last_checked_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_minutes",
+              "displayName": "detention_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_hours",
+              "displayName": "detention_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_rate",
+              "displayName": "detention_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_charge",
+              "displayName": "detention_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cap_applied",
+              "displayName": "cap_applied",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_line_ready",
+              "displayName": "invoice_line_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "charge_status",
+              "displayName": "charge_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence_confidence",
+              "displayName": "evidence_confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence",
+              "displayName": "evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hold_reason",
+              "displayName": "hold_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "eee73b6d-6dfb-4b9f-9cb9-32fdaf91d850",
+      "name": "Write the running total",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30944,
+        10512
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const a = $('Work out live accrual').first().json.alerts || [];\nif (!a.length) return [];\nreturn [{ json: {\n  count: a.length,\n  text: a.map(x => `${x.load_id} — ${x.message}`).join('\\n')\n}}];"
+      },
+      "id": "89eb5204-4b0f-4e0a-ab49-8da7bd760750",
+      "name": "Anything to tell dispatch?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30720,
+        10704
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 18
+            }
+          ]
+        }
+      },
+      "id": "c84285ac-5c68-4063-a47b-01ae3c78f7e8",
+      "name": "Daily at 6pm",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        30048,
+        10928
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "OPS_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "loads",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "9d75ba21-4bde-42cd-b431-0af1ada60ddd",
+      "name": "Read every load",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30272,
+        10928
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// What would otherwise quietly leak.\nconst rows = $input.all().map(i => i.json);\nconst now = Date.now();\nconst hrs = d => (now - new Date(d)) / 3600000;\n\nconst stuck = rows.filter(r => String(r.status) === 'on_site' && r.arrival_at && hrs(r.arrival_at) > 14);\nconst held  = rows.filter(r => String(r.charge_status) === 'held');\nconst review= rows.filter(r => String(r.charge_status) === 'review');\nconst ready = rows.filter(r => String(r.charge_status) === 'ready');\n\nconst sum = a => Math.round(a.reduce((t, r) => t + Number(r.detention_charge || 0), 0) * 100) / 100;\n\nconst line = r => `  ${r.load_id}  ${r.customer}  ${r.detention_charge ? '$' + r.detention_charge : ''} ${r.hold_reason || r.evidence_confidence || ''}`.trimEnd();\n\nconst parts = [\n  `Detention, ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}`,\n  '',\n  `Ready to invoice: ${ready.length} loads, $${sum(ready)}`,\n  ready.length ? ready.map(line).join('\\n') : '  none',\n  '',\n  `Needs a look before billing: ${review.length}`,\n  review.length ? review.map(line).join('\\n') : '  none',\n  '',\n  `Held, cannot be charged as recorded: ${held.length}`,\n  held.length ? held.map(line).join('\\n') : '  none',\n  '',\n  `Still showing on site after 14 hours: ${stuck.length}`,\n  stuck.length ? stuck.map(r => `  ${r.load_id}  ${r.customer}  arrived ${r.arrival_at}, no departure recorded`).join('\\n') : '  none'\n];\n\nreturn [{ json: {\n  ready_count: ready.length, ready_value: sum(ready),\n  review_count: review.length, held_count: held.length, stuck_count: stuck.length,\n  body: parts.join('\\n')\n}}];"
+      },
+      "id": "e3c52160-6e35-472e-bb2f-6034bbb862ad",
+      "name": "Sweep for leakage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30496,
+        10928
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "OPS_EMAIL",
+        "subject": "=Detention — ${{ $json.ready_value }} ready to invoice, {{ $json.stuck_count }} missing a departure",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "79185fbf-6314-4b79-8000-ec3539f352aa",
+      "name": "Daily digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        30720,
+        10928
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "e6b82379-742c-4b2f-8b6f-0ebe2179d702",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "7d51eb10-1e16-465f-b846-969a62dbd22f",
+      "name": "Something failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        30048,
+        11152
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst msg = String(e.execution?.error?.message || 'unknown').slice(0, 800);\nconst low = msg.toLowerCase();\n\nlet advice = 'Open the execution and check the failing node.';\nif (low.includes('credential') || low.includes('unauthorized') || low.includes('invalid_grant'))\n  advice = 'Reauthorise the Google connection in n8n.';\nelse if (low.includes('quota') || low.includes('rate'))\n  advice = 'Sheets API quota hit. It clears, but check how many events came in.';\nelse if (low.includes('timeout'))\n  advice = 'Sheets was slow. Retry the execution.';\n\nreturn [{ json: {\n  logged_at: new Date().toISOString(),\n  workflow: e.workflow?.name || '',\n  node: e.execution?.lastNodeExecuted || '',\n  error_message: msg,\n  advice,\n  execution_url: e.execution?.url || ''\n}}];"
+      },
+      "id": "4c086b5b-6e47-4043-af88-c7df9bc420c2",
+      "name": "Explain the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30272,
+        11152
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "OPS_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "errors",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "8af7b356-d8c9-4ba7-928f-509763cf7027",
+      "name": "Log it",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30496,
+        11152
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "OPS_EMAIL",
+        "subject": "=Detention workflow failed at {{ $json.node }}",
+        "emailType": "text",
+        "message": "={{ $json.error_message }}\n\nWhat to do: {{ $json.advice }}\n\n{{ $json.execution_url }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e8ab7eb7-6d14-477c-b17c-6cc837ac862b",
+      "name": "Tell someone",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        30720,
+        11152
+      ],
+      "webhookId": "d2d22959-69e1-432e-b368-3a0d5450151f",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "NnV1hkHV5JjTfYuC",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "4ce2351f-a2c1-4a33-a300-10c03ca33364",
+      "name": "Run the test cases",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        30112,
+        10096
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ids = $('Seed four fresh test loads').all().map(i => i.json.load_id);\nconst A = ids[0], B = ids[1], C = ids[2], D = ids[3];\n\n// minutes ago, so the timestamps look like they were logged live\nconst ago = mins => new Date(Date.now() - mins * 60000).toISOString().slice(0, 16) + ':00';\n\nreturn [\n  { json: { body: { load_id: A, event_type: 'arrival',   occurred_at: ago(255), source: 'driver app' } } },\n  { json: { body: { load_id: A, event_type: 'departure', occurred_at: ago(40),  source: 'driver app' } } },\n  { json: { body: { load_id: B, event_type: 'arrival',   occurred_at: ago(160), source: 'gate log' } } },\n  { json: { body: { load_id: B, event_type: 'departure', occurred_at: ago(50),  source: 'gate log' } } },\n  { json: { body: { load_id: C, event_type: 'arrival',   occurred_at: ago(120), source: 'driver text' } } },\n  { json: { body: { load_id: C, event_type: 'departure', occurred_at: ago(145), source: 'driver text' } } },\n  { json: { body: { load_id: D, event_type: 'departure', occurred_at: ago(90),  source: 'driver text' } } }\n];"
+      },
+      "id": "5f429971-fa42-4ac0-8713-98a393d7f39e",
+      "name": "Seven events for those loads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30784,
+        10096
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every run creates four brand new loads with a unique id.\n// Nothing to clear, so a re-run can never collide with the last one.\n\nconst run = new Date().toISOString().slice(5,16).replace(/[-T:]/g,'');\n\nreturn [\n  { load_id:'T'+run+'A', customer:'Meridian Foods',    stop_type:'Delivery', origin:'Leicester', destination:'Bristol',       agreed_rate:1000 },\n  { load_id:'T'+run+'B', customer:'Castlebrook Mills', stop_type:'Pickup',   origin:'Derby',     destination:'Stoke',         agreed_rate:820  },\n  { load_id:'T'+run+'C', customer:'Meridian Foods',    stop_type:'Pickup',   origin:'Corby',     destination:'Leicester',     agreed_rate:940  },\n  { load_id:'T'+run+'D', customer:'Verity Packaging',  stop_type:'Delivery', origin:'Luton',     destination:'Milton Keynes', agreed_rate:880  }\n].map(l => ({ json: { ...l, status:'booked', updated_at:new Date().toISOString() } }));"
+      },
+      "id": "02f20624-c2fd-4ed1-aaf3-d594e4627018",
+      "name": "Seed four fresh test loads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30336,
+        10096
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [
+            {
+              "id": "load_id",
+              "displayName": "load_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stop_type",
+              "displayName": "stop_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "origin",
+              "displayName": "origin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "destination",
+              "displayName": "destination",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "agreed_rate",
+              "displayName": "agreed_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_at",
+              "displayName": "arrival_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_source",
+              "displayName": "arrival_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_logged_at",
+              "displayName": "arrival_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "arrival_log_lag_min",
+              "displayName": "arrival_log_lag_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "free_ends_at",
+              "displayName": "free_ends_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_at",
+              "displayName": "departure_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_source",
+              "displayName": "departure_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "departure_logged_at",
+              "displayName": "departure_logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_free_minutes",
+              "displayName": "terms_free_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rate_per_hour",
+              "displayName": "terms_rate_per_hour",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_rounding_minutes",
+              "displayName": "terms_rounding_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_cap_hours",
+              "displayName": "terms_cap_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "terms_clause",
+              "displayName": "terms_clause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "on_site_minutes",
+              "displayName": "on_site_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_minutes",
+              "displayName": "accruing_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "accruing_charge",
+              "displayName": "accruing_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "alert_state",
+              "displayName": "alert_state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_checked_at",
+              "displayName": "last_checked_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_minutes",
+              "displayName": "detention_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_hours",
+              "displayName": "detention_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_rate",
+              "displayName": "detention_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detention_charge",
+              "displayName": "detention_charge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cap_applied",
+              "displayName": "cap_applied",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_total",
+              "displayName": "invoice_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_line_ready",
+              "displayName": "invoice_line_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "charge_status",
+              "displayName": "charge_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence_confidence",
+              "displayName": "evidence_confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence",
+              "displayName": "evidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hold_reason",
+              "displayName": "hold_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c1326076-f81a-4c26-ab35-c4800fcf1d46",
+      "name": "Write them to the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30560,
+        10096
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "DISPATCH_EMAIL",
+        "subject": "={{ $json.count }} load{{ $json.count > 1 ? 's' : '' }} need attention on site",
+        "emailType": "text",
+        "message": "={{ $json.text }}\n\nDetention is accruing now, not after the job.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "4ba80a13-f1d2-4147-b282-ca18b5298566",
+      "name": "Tell dispatch",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        30944,
+        10704
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "7d4df169-9bf8-4542-9033-8901884c3084",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "path": "detention-data",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "99e34bfa-44dc-41ab-8b04-6fafa5e7384b",
+      "name": "Dashboard asks for data",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        29952,
+        11520
+      ],
+      "webhookId": "detention-data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Shape the two tabs into one payload the page can render without thinking.\n// Live accrual is worked out here, so the board is correct the moment it loads\n// rather than waiting for the next 15 minute run.\n\nconst loads = $('Read loads1').all().map(i => i.json).filter(r => r && r.load_id);\nconst terms = $('Read customer terms1').all().map(i => i.json).filter(r => r && r.customer);\n\nconst clean = s => String(s == null ? '' : s).trim();\nconst lower = s => clean(s).toLowerCase();\nconst num   = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : 0; };\nconst ms    = s => new Date(clean(s).replace(' ', 'T')).getTime();\n\nconst termsFor = name => terms.find(t => lower(t.customer) === lower(name)) || null;\nconst now = Date.now();\n\nconst onSite = [];\nconst ready = [];\nconst attention = [];\nconst closed = [];\n\nfor (const r of loads) {\n  const status = lower(r.status);\n  const charge = lower(r.charge_status);\n  const t = termsFor(r.customer);\n\n  const base = {\n    load_id: r.load_id,\n    customer: r.customer,\n    stop_type: r.stop_type,\n    origin: r.origin,\n    destination: r.destination,\n    agreed_rate: num(r.agreed_rate),\n    arrival_at: clean(r.arrival_at),\n    arrival_source: clean(r.arrival_source),\n    departure_at: clean(r.departure_at),\n    departure_source: clean(r.departure_source)\n  };\n\n  // ---- still on site: work the clock forward to right now ----\n  if (status === 'on_site' && clean(r.arrival_at)) {\n    const free = num(r.terms_free_minutes) || num(t && t.free_minutes_delivery) || 120;\n    const rate = num(r.terms_rate_per_hour) || num(t && t.rate_per_hour) || 0;\n    const step = num(r.terms_rounding_minutes) || num(t && t.rounding_minutes) || 15;\n    const cap  = num(r.terms_cap_hours) || num(t && t.cap_hours) || 0;\n\n    const mins = Math.round((now - ms(r.arrival_at)) / 60000);\n    const over = Math.max(0, mins - free);\n    const rounded = over === 0 ? 0 : Math.ceil(over / (step > 1 ? step : 1)) * (step > 1 ? step : 1);\n    const capped = cap > 0 ? Math.min(rounded, cap * 60) : rounded;\n\n    // more than 14 hours with no departure is almost certainly a missing record\n    if (mins > 14 * 60) {\n      attention.push({ ...base, kind: 'no_departure', on_site_minutes: mins,\n        reason: 'on site ' + (mins / 60).toFixed(1) + ' hours with no departure recorded' });\n      continue;\n    }\n\n    onSite.push({ ...base,\n      free_minutes: free, rate_per_hour: rate, cap_hours: cap,\n      on_site_minutes: mins,\n      accruing_minutes: capped,\n      accruing_charge: Math.round((capped / 60) * rate * 100) / 100,\n      at_cap: cap > 0 && rounded > cap * 60\n    });\n    continue;\n  }\n\n  // ---- closed and priced ----\n  if (charge === 'ready') {\n    ready.push({ ...base,\n      on_site_minutes: num(r.on_site_minutes),\n      detention_hours: num(r.detention_hours),\n      detention_rate: num(r.detention_rate),\n      detention_charge: num(r.detention_charge),\n      invoice_total: num(r.invoice_total),\n      line: clean(r.invoice_line_ready),\n      confidence: clean(r.evidence_confidence) || 'high',\n      evidence: clean(r.evidence)\n    });\n    continue;\n  }\n\n  if (charge === 'review' || charge === 'held') {\n    attention.push({ ...base,\n      kind: charge,\n      on_site_minutes: num(r.on_site_minutes),\n      detention_charge: num(r.detention_charge),\n      confidence: clean(r.evidence_confidence),\n      reason: clean(r.hold_reason) || 'timestamps logged late, worth checking before it is billed',\n      evidence: clean(r.evidence)\n    });\n    continue;\n  }\n\n  if (charge === 'within_free') {\n    closed.push({ ...base, on_site_minutes: num(r.on_site_minutes) });\n  }\n}\n\n// newest first where it matters, longest waiting first on the live board\nonSite.sort((a, b) => b.on_site_minutes - a.on_site_minutes);\nready.sort((a, b) => b.detention_charge - a.detention_charge);\n\nconst sum = a => Math.round(a.reduce((t, r) => t + (r.detention_charge || r.accruing_charge || 0), 0) * 100) / 100;\n\n// charges by customer, for the bar chart\nconst byCustomer = {};\nfor (const r of ready) {\n  byCustomer[r.customer] = (byCustomer[r.customer] || 0) + r.detention_charge;\n}\n\n// waiting hours per day, for the trend\nconst byDay = {};\nfor (const r of [...ready, ...closed]) {\n  const d = clean(r.departure_at).slice(0, 10);\n  if (!d) continue;\n  byDay[d] = (byDay[d] || 0) + (r.on_site_minutes || 0) / 60;\n}\n\nreturn [{ json: {\n  generated_at: new Date(now).toISOString(),\n  totals: {\n    ready_value: sum(ready),\n    ready_count: ready.length,\n    accruing_value: sum(onSite),\n    on_site: onSite.length,\n    attention: attention.length,\n    within_free: closed.length,\n    hours_waiting: Math.round(([...ready, ...closed, ...onSite]\n      .reduce((t, r) => t + (r.on_site_minutes || 0), 0) / 60) * 10) / 10\n  },\n  on_site: onSite,\n  ready,\n  attention,\n  by_customer: Object.entries(byCustomer)\n    .map(([customer, value]) => ({ customer, value: Math.round(value * 100) / 100 }))\n    .sort((a, b) => b.value - a.value),\n  by_day: Object.entries(byDay)\n    .map(([day, hours]) => ({ day, hours: Math.round(hours * 10) / 10 }))\n    .sort((a, b) => a.day.localeCompare(b.day))\n    .slice(-7)\n}}];"
+      },
+      "id": "db932af9-bef0-4cd5-8fd3-edbe4364b9bf",
+      "name": "Shape it for the page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30464,
+        11520
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "id": "094c3c75-dd7d-44fc-b57e-3be5f8f33c58",
+      "name": "Send it back",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        30720,
+        11520
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1644319458,
+          "mode": "list",
+          "cachedResultName": "loads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1644319458"
+        },
+        "options": {}
+      },
+      "id": "a0c00499-8ebb-420d-a63a-f27cbfd73df0",
+      "name": "Read loads1",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30208,
+        11440
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws",
+          "mode": "list",
+          "cachedResultName": "Detention Bill",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1268165126,
+          "mode": "list",
+          "cachedResultName": "Customer_terms",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/10yJ_sUlHVOlahzdIK8YO5PWBCW1fk7hlci0IcdYCxws/edit#gid=1268165126"
+        },
+        "options": {}
+      },
+      "id": "1ab5b4cb-54fb-4ef1-bca8-38a1ee5b79d1",
+      "name": "Read customer terms1",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        30208,
+        11600
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "LpUzWR3Qwncd8rhT",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Stop event received": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge": {
+      "main": [
+        [
+          {
+            "node": "Normalise the event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise the event": {
+      "main": [
+        [
+          {
+            "node": "Read loads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read customer terms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read customer terms": {
+      "main": [
+        [
+          {
+            "node": "Match and validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match and validate": {
+      "main": [
+        [
+          {
+            "node": "Usable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usable?": {
+      "main": [
+        [
+          {
+            "node": "Arrival or departure?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Exception for a human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Arrival or departure?": {
+      "main": [
+        [
+          {
+            "node": "Open the clock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Close the clock and price it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open the clock": {
+      "main": [
+        [
+          {
+            "node": "Update the load",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close the clock and price it": {
+      "main": [
+        [
+          {
+            "node": "Update the load",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update the load": {
+      "main": [
+        [
+          {
+            "node": "Queue it for invoicing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read loads on site",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read loads on site": {
+      "main": [
+        [
+          {
+            "node": "Work out live accrual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work out live accrual": {
+      "main": [
+        [
+          {
+            "node": "One row per load",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Anything to tell dispatch?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One row per load": {
+      "main": [
+        [
+          {
+            "node": "Write the running total",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to tell dispatch?": {
+      "main": [
+        [
+          {
+            "node": "Tell dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily at 6pm": {
+      "main": [
+        [
+          {
+            "node": "Read every load",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read every load": {
+      "main": [
+        [
+          {
+            "node": "Sweep for leakage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sweep for leakage": {
+      "main": [
+        [
+          {
+            "node": "Daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something failed": {
+      "main": [
+        [
+          {
+            "node": "Explain the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain the failure": {
+      "main": [
+        [
+          {
+            "node": "Log it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log it": {
+      "main": [
+        [
+          {
+            "node": "Tell someone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the test cases": {
+      "main": [
+        [
+          {
+            "node": "Seed four fresh test loads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seven events for those loads": {
+      "main": [
+        [
+          {
+            "node": "Normalise the event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seed four fresh test loads": {
+      "main": [
+        [
+          {
+            "node": "Write them to the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write them to the sheet": {
+      "main": [
+        [
+          {
+            "node": "Seven events for those loads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dashboard asks for data": {
+      "main": [
+        [
+          {
+            "node": "Read loads1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read customer terms1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape it for the page": {
+      "main": [
+        [
+          {
+            "node": "Send it back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read customer terms1": {
+      "main": [
+        [
+          {
+            "node": "Shape it for the page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "be54c5c0-3a56-4262-9c41-4ce433af43d8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "y3VJeDtvjVfKtLyi",
+  "tags": []
+}

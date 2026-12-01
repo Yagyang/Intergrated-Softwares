@@ -1,0 +1,494 @@
+{
+  "name": "Home Shield — Daily Revenue Attribution",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 6
+            }
+          ]
+        }
+      },
+      "id": "9ddf618f-2f8f-441d-bd40-6ccdd52c7db8",
+      "name": "Every morning at 6am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "since",
+              "value": "={{ $now.minus({ days: 45 }).toISODate() }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "until",
+              "value": "={{ $now.toISODate() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "60288cb1-19f8-4205-b6b4-8abee245a090",
+      "name": "Rolling 45 day window",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        624,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.crm.example.com/v1/leads",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "updated_since",
+              "value": "={{ $json.since }}"
+            },
+            {
+              "name": "include",
+              "value": "appointments,owner"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body.next }}"
+            }
+          }
+        }
+      },
+      "id": "275aa671-2104-4645-8684-28d2025e392c",
+      "name": "CRM — leads and appointments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.crm.example.com/v1/jobs",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "updated_since",
+              "value": "={{ $json.since }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c421d374-73d4-4e71-9488-2372900ba4fd",
+      "name": "CRM — jobs sold",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://quickbooks.api.intuit.com/v3/company/REALM_ID/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "=select * from Invoice where MetaData.LastUpdatedTime > '{{ $json.since }}'"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9f5e580a-d0c2-449d-bd38-b472102f91ed",
+      "name": "QuickBooks — invoices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://googleads.googleapis.com/v18/customers/CUSTOMER_ID/googleAds:search",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"SELECT campaign.name, segments.date, metrics.cost_micros, metrics.clicks FROM campaign WHERE segments.date >= '{{ $json.since }}'\"\n}",
+        "options": {}
+      },
+      "id": "2e955851-45af-4855-9f38-0efa2a6e03a7",
+      "name": "Google Ads — spend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v21.0/act_ACCOUNT_ID/insights",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "campaign_name,spend,actions"
+            },
+            {
+              "name": "time_range",
+              "value": "={{ JSON.stringify({ since: $json.since, until: $json.until }) }}"
+            },
+            {
+              "name": "level",
+              "value": "campaign"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1e6b3859-ac7b-407f-a615-d5308a25be78",
+      "name": "Meta Ads — spend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.calltrackingmetrics.example.com/v1/calls",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "start_date",
+              "value": "={{ $json.since }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d4204d04-f9e2-4ef7-a24b-3941fed8fe0c",
+      "name": "Call tracking — inbound calls",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every system names the same thing differently.\n// Normalise all five into one shape before anything is joined.\n\nconst out = [];\n\nconst digits = (s) => String(s || '').replace(/\\D/g, '').slice(-10);\nconst clean  = (s) => String(s || '').trim().toLowerCase();\n\nfor (const item of $input.all()) {\n  const src = item.json.__source;\n  const d = item.json;\n\n  if (src === 'crm_lead') {\n    out.push({\n      type: 'lead',\n      lead_id: d.id,\n      created_at: d.created_at,\n      source_raw: d.lead_source,\n      phone: digits(d.phone),\n      email: clean(d.email),\n      postcode: clean(d.address?.zip),\n      qualified: Boolean(d.qualified_at),\n      appointment_at: d.appointments?.[0]?.scheduled_at || null,\n      rep: d.owner?.name || null,\n      gclid: d.custom_fields?.gclid || null,\n      fbclid: d.custom_fields?.fbclid || null\n    });\n  }\n\n  if (src === 'crm_job') {\n    out.push({\n      type: 'job',\n      job_id: d.id,\n      lead_id: d.lead_id || null,\n      sold_at: d.sold_at,\n      phone: digits(d.customer?.phone),\n      email: clean(d.customer?.email),\n      rep: d.sold_by || null,\n      contract_value: Number(d.contract_total || 0)\n    });\n  }\n\n  if (src === 'qbo_invoice') {\n    out.push({\n      type: 'invoice',\n      invoice_id: d.Id,\n      doc_number: d.DocNumber,\n      job_ref: d.CustomField?.find(f => f.Name === 'Job')?.StringValue || null,\n      customer_name: clean(d.CustomerRef?.name),\n      total: Number(d.TotalAmt || 0),\n      balance: Number(d.Balance || 0),\n      paid: Number(d.Balance || 0) === 0,\n      txn_date: d.TxnDate\n    });\n  }\n\n  if (src === 'google_spend') {\n    out.push({\n      type: 'spend',\n      channel: 'Google Ads',\n      campaign: d.campaign?.name,\n      date: d.segments?.date,\n      spend: Number(d.metrics?.costMicros || 0) / 1e6\n    });\n  }\n\n  if (src === 'meta_spend') {\n    out.push({\n      type: 'spend',\n      channel: 'Meta Ads',\n      campaign: d.campaign_name,\n      date: d.date_start,\n      spend: Number(d.spend || 0)\n    });\n  }\n\n  if (src === 'call') {\n    out.push({\n      type: 'call',\n      call_id: d.id,\n      phone: digits(d.caller_number),\n      source_raw: d.tracking_source,\n      called_at: d.start_time,\n      duration: Number(d.duration || 0)\n    });\n  }\n}\n\nreturn out.map(json => ({ json }));"
+      },
+      "id": "684af7bf-d435-46e2-889a-3b10d1c28d92",
+      "name": "Normalise every source",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Join the chain: call -> lead -> appointment -> job -> paid invoice.\n// Nothing is matched on name alone. Confidence is recorded, not assumed.\n\nconst rows = $input.all().map(i => i.json);\n\nconst leads    = rows.filter(r => r.type === 'lead');\nconst jobs     = rows.filter(r => r.type === 'job');\nconst invoices = rows.filter(r => r.type === 'invoice');\nconst calls    = rows.filter(r => r.type === 'call');\nconst spend    = rows.filter(r => r.type === 'spend');\n\n// Ad clicks beat whatever the rep typed in the source field.\nconst resolveSource = (lead, call) => {\n  if (lead.gclid)  return { source: 'Google Ads', confidence: 'click id' };\n  if (lead.fbclid) return { source: 'Meta Ads',   confidence: 'click id' };\n  if (call?.source_raw) return { source: call.source_raw, confidence: 'call tracking' };\n  if (lead.source_raw)  return { source: lead.source_raw, confidence: 'entered by rep' };\n  return { source: 'Unknown', confidence: 'none' };\n};\n\nconst attributed = [];\nconst unmatched  = [];\n\nfor (const lead of leads) {\n  const call = calls.find(c => c.phone && c.phone === lead.phone);\n\n  const job = jobs.find(j =>\n    (j.lead_id && j.lead_id === lead.lead_id) ||\n    (j.phone && j.phone === lead.phone) ||\n    (j.email && lead.email && j.email === lead.email)\n  );\n\n  const invoice = job\n    ? invoices.find(inv => inv.job_ref && String(inv.job_ref) === String(job.job_id))\n    : null;\n\n  const { source, confidence } = resolveSource(lead, call);\n\n  // A sold job with no invoice is the case that quietly breaks revenue reporting.\n  if (job && !invoice) {\n    unmatched.push({\n      reason: 'Job sold, no invoice found in QuickBooks',\n      lead_id: lead.lead_id,\n      job_id: job.job_id,\n      contract_value: job.contract_value,\n      sold_at: job.sold_at\n    });\n  }\n\n  attributed.push({\n    lead_id: lead.lead_id,\n    created_at: lead.created_at,\n    source,\n    source_confidence: confidence,\n    qualified: lead.qualified,\n    appointment_set: Boolean(lead.appointment_at),\n    appointment_at: lead.appointment_at,\n    rep: job?.rep || lead.rep || null,\n    sold: Boolean(job),\n    sold_at: job?.sold_at || null,\n    contract_value: job?.contract_value || 0,\n    invoiced: Boolean(invoice),\n    invoice_total: invoice?.total || 0,\n    paid: invoice?.paid || false\n  });\n}\n\n// Calls that never became a lead in the CRM. Usually a missed enquiry.\nfor (const call of calls) {\n  if (call.duration > 30 && !leads.some(l => l.phone === call.phone)) {\n    unmatched.push({\n      reason: 'Inbound call over 30s with no lead record',\n      call_id: call.call_id,\n      phone: call.phone,\n      called_at: call.called_at\n    });\n  }\n}\n\nreturn [{ json: { attributed, unmatched, spend, run_at: new Date().toISOString() } }];"
+      },
+      "id": "b67752ad-d75d-4574-ac33-446b0f8335fc",
+      "name": "Match lead to revenue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1296,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per source, ready for the dashboard.\n\nconst { attributed, spend } = $input.first().json;\n\nconst spendBySource = spend.reduce((acc, s) => {\n  acc[s.channel] = (acc[s.channel] || 0) + s.spend;\n  return acc;\n}, {});\n\nconst bySource = {};\n\nfor (const r of attributed) {\n  const k = r.source;\n  bySource[k] ??= { source: k, leads: 0, qualified: 0, appointments: 0, sold: 0, revenue: 0 };\n  bySource[k].leads += 1;\n  if (r.qualified) bySource[k].qualified += 1;\n  if (r.appointment_set) bySource[k].appointments += 1;\n  if (r.sold) {\n    bySource[k].sold += 1;\n    bySource[k].revenue += r.invoice_total || r.contract_value;\n  }\n}\n\nreturn Object.values(bySource).map(row => {\n  const cost = spendBySource[row.source] || 0;\n  return {\n    json: {\n      ...row,\n      close_rate: row.appointments ? +(row.sold / row.appointments * 100).toFixed(1) : 0,\n      spend: +cost.toFixed(2),\n      cost_per_sale: row.sold ? +(cost / row.sold).toFixed(2) : null,\n      return_on_spend: cost ? +(row.revenue / cost).toFixed(1) : null,\n      updated_at: new Date().toISOString()\n    }\n  };\n});"
+      },
+      "id": "4a41c8d7-145e-44f4-9ceb-4ed563b652c8",
+      "name": "Roll up by source",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { unmatched } = $input.first().json;\nif (!unmatched.length) return [];\nreturn unmatched.map(u => ({ json: { ...u, flagged_at: new Date().toISOString() } }));"
+      },
+      "id": "fd63bddc-1b59-4f53-8fdf-08edb246868e",
+      "name": "Exceptions for review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Source performance",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "source"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "a2599876-f5e6-49aa-9647-956780a33a4c",
+      "name": "Write dashboard sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1744,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Unmatched",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "2f1e43bc-cecf-49b6-acc1-adf8d5e22769",
+      "name": "Write exception queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1744,
+        624
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every morning at 6am": {
+      "main": [
+        [
+          {
+            "node": "Rolling 45 day window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rolling 45 day window": {
+      "main": [
+        [
+          {
+            "node": "CRM — leads and appointments",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CRM — jobs sold",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "QuickBooks — invoices",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Ads — spend",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Meta Ads — spend",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Call tracking — inbound calls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM — leads and appointments": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM — jobs sold": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QuickBooks — invoices": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Ads — spend": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Ads — spend": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call tracking — inbound calls": {
+      "main": [
+        [
+          {
+            "node": "Normalise every source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise every source": {
+      "main": [
+        [
+          {
+            "node": "Match lead to revenue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match lead to revenue": {
+      "main": [
+        [
+          {
+            "node": "Roll up by source",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Exceptions for review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Roll up by source": {
+      "main": [
+        [
+          {
+            "node": "Write dashboard sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Exceptions for review": {
+      "main": [
+        [
+          {
+            "node": "Write exception queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "07510097-4ec2-4148-beb8-86569760c921",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "qYmURJjH48DROAAq",
+  "tags": []
+}

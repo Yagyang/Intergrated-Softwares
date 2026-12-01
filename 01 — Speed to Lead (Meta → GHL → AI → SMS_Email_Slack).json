@@ -1,0 +1,332 @@
+{
+  "name": "01 — Speed to Lead (Meta → GHL → AI → SMS/Email/Slack)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-speed-to-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9ba5075b-3067-4f30-b5eb-b3ae5dcd48f7",
+      "name": "Meta Lead Ad Received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        368
+      ],
+      "webhookId": "a670f88f-a095-45ea-acd2-3d58d90c850f"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "10a72433-b532-4e89-8dc8-b0892c2cf387",
+      "name": "Ack Meta (<1s)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"locationId\": \"LOCATION_ID_REPLACE_ME\",\n  \"firstName\": \"={{ $('Meta Lead Ad Received').item.json.body.first_name }}\",\n  \"lastName\": \"={{ $('Meta Lead Ad Received').item.json.body.last_name }}\",\n  \"email\": \"={{ $('Meta Lead Ad Received').item.json.body.email }}\",\n  \"phone\": \"={{ $('Meta Lead Ad Received').item.json.body.phone_number }}\",\n  \"source\": \"=Meta Lead Ad - {{ $('Meta Lead Ad Received').item.json.body.campaign_name }}\",\n  \"tags\": [\n    \"speed-to-lead\",\n    \"meta-lead-ad\"\n  ],\n  \"customFields\": [\n    {\n      \"key\": \"ad_set\",\n      \"field_value\": \"={{ $('Meta Lead Ad Received').item.json.body.adset_name }}\"\n    },\n    {\n      \"key\": \"lead_form\",\n      \"field_value\": \"={{ $('Meta Lead Ad Received').item.json.body.form_name }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "8e762ffb-fbbc-43cf-9271-57848acd21b0",
+      "name": "GHL - Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        368
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0.6,\n  \"max_tokens\": 200,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You write first-contact SMS openers for a UK service business. Max 220 characters. British English. No emojis, no greeting fluff. Reference the specific service enquired about and end with one direct question. Output the SMS text only.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Lead: {{ $('Meta Lead Ad Received').item.json.body.first_name }}\\nService: {{ $('Meta Lead Ad Received').item.json.body.form_name }}\\nCampaign: {{ $('Meta Lead Ad Received').item.json.body.campaign_name }}\\nAnswers: {{ $('Meta Lead Ad Received').item.json.body.field_data }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "cfc1325d-f4bb-4be7-bdd1-0718d5f84bc0",
+      "name": "AI - Personalised Opener",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        688,
+        368
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('GHL - Upsert Contact').item.json.contact.id }}\",\n  \"message\": \"={{ $('AI - Personalised Opener').item.json.choices[0].message.content }}\"\n}",
+        "options": {}
+      },
+      "id": "26e689f6-4334-46d0-ab0b-e183e2c7c054",
+      "name": "GHL - Send SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"={{ $('GHL - Upsert Contact').item.json.contact.id }}\",\n  \"subject\": \"=Following up on your {{ $('Meta Lead Ad Received').item.json.body.form_name }} enquiry\",\n  \"html\": \"=<p>Hi {{ $('Meta Lead Ad Received').item.json.body.first_name }},</p><p>{{ $('AI - Personalised Opener').item.json.choices[0].message.content }}</p><p>Or grab a slot in my diary: BOOKING_LINK_REPLACE_ME</p>\",\n  \"emailFrom\": \"SENDER_EMAIL_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "3d2d31e3-bc4d-4504-8740-1632971041fb",
+      "name": "GHL - Send Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        928,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#new-leads",
+          "mode": "name"
+        },
+        "text": "=:fire: *New Meta lead* — {{ $('Meta Lead Ad Received').item.json.body.first_name }} {{ $('Meta Lead Ad Received').item.json.body.last_name }}\nPhone: {{ $('Meta Lead Ad Received').item.json.body.phone_number }}\nCampaign: {{ $('Meta Lead Ad Received').item.json.body.campaign_name }}\nSMS sent: _{{ $('AI - Personalised Opener').item.json.choices[0].message.content }}_",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "9b0715f4-2548-4819-85f1-90e317bc9418",
+      "name": "Slack - Notify Sales",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        928,
+        544
+      ],
+      "webhookId": "66040791-c70b-4ba0-b45c-8bdaa603e3b2"
+    },
+    {
+      "parameters": {
+        "content": "## 01 — Speed to Lead\n\nResponds to Meta before doing any work, so the lead ad never times out.\n\n**Pinned:** trigger + AI node. Unpin both when live.\n\n**Swap:** `PIT_REPLACE_ME`, `LOCATION_ID_REPLACE_ME`, `OPENAI_API_KEY_REPLACE_ME`, `BOOKING_LINK_REPLACE_ME`, `SENDER_EMAIL_REPLACE_ME`",
+        "height": 300,
+        "width": 520,
+        "color": 4
+      },
+      "id": "90df0f91-a803-4513-9dca-3f37da9b8c72",
+      "name": "Sticky Note a02e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -384,
+        -64
+      ]
+    }
+  ],
+  "pinData": {
+    "Meta Lead Ad Received": [
+      {
+        "json": {
+          "body": {
+            "first_name": "Priya",
+            "last_name": "Shah",
+            "email": "priya@northgatedental.co.uk",
+            "phone_number": "+447700900123",
+            "campaign_name": "Invisalign - Leicester - Broad",
+            "adset_name": "25-45 F | LE1-LE5",
+            "form_name": "Invisalign Consultation",
+            "field_data": "Budget: 2-4k | Timeline: within a month"
+          }
+        }
+      }
+    ],
+    "AI - Personalised Opener": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "Saw you enquired about Invisalign at Northgate - are you hoping to start before Christmas, or pricing it up for later?"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Meta Lead Ad Received": {
+      "main": [
+        [
+          {
+            "node": "Ack Meta (<1s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Meta (<1s)": {
+      "main": [
+        [
+          {
+            "node": "GHL - Upsert Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Upsert Contact": {
+      "main": [
+        [
+          {
+            "node": "AI - Personalised Opener",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Personalised Opener": {
+      "main": [
+        [
+          {
+            "node": "GHL - Send SMS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GHL - Send Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack - Notify Sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "04c264d3-dcd2-443f-a962-9a241475a7ee",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "fat52mGVqFA4tmmy",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:23:46.746Z",
+      "createdAt": "2026-09-02T14:23:46.746Z",
+      "id": "gelqs9QbYcYlKoRM",
+      "name": "Speed to Lead"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

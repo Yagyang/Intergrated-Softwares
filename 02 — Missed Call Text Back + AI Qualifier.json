@@ -1,0 +1,827 @@
+{
+  "name": "02 — Missed Call Text Back + AI Qualifier",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-missed-call",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "889ec782-2c55-4fb3-86fc-360cde419f01",
+      "name": "GHL Call & Message Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        32,
+        400
+      ],
+      "webhookId": "840b0531-ee69-4c51-b7e7-d82356f629e8"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "5e62d52e-13f5-46a4-8050-8ed2ea724bc7",
+      "name": "Ack GHL",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "1e99f0a0-0618-4bc8-bbf3-a6aad8794899",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "InboundMessage.MissedCall"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Missed call"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9a334edc-2fae-4878-b451-974fd35446b9",
+                    "leftValue": "={{ $json.body.type }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "InboundMessage"
+                  },
+                  {
+                    "id": "8d8deba6-a047-4d5d-ab17-ce1fa2f8826b",
+                    "leftValue": "={{ $json.body.direction }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "inbound"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbound reply"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "53a3e19d-e296-4e04-803d-a16f6f8929a2",
+      "name": "Route by Event Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        464,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $json.body.contactId }}\",\n  \"message\": \"Sorry we missed your call \\u2014 this is COMPANY_NAME_REPLACE_ME. What can we help you with?\"\n}",
+        "options": {}
+      },
+      "id": "a8fa268c-8a9e-41fa-af73-16e65ae75242",
+      "name": "GHL - Instant Text Back",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        752,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('GHL Call & Message Events').item.json.body.contactId }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"missed-call\",\n    \"awaiting-reply\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "483e37f5-58ff-450f-bdbc-3ef42577e01d",
+      "name": "GHL - Tag: awaiting-reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/conversations/{{ $json.body.conversationId }}/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "20"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "de7ac9e1-f944-407c-a483-0e4d1f280fd8",
+      "name": "GHL - Get Conversation History",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        752,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0,\n  \"max_tokens\": 10,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Classify inbound SMS replies for a UK service business. Return exactly one word: HOT, WARM or COLD.\\nHOT = wants to book, asks price or availability, asks a buying question.\\nWARM = interested but not now, wants info sent.\\nCOLD = wrong number, not interested, stop, spam.\\nOne word only.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=History:\\n{{ JSON.stringify($json.messages) }}\\n\\nLatest reply: {{ $('GHL Call & Message Events').item.json.body.body }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "89244ccb-5dbd-495a-9930-0dc770d5d7a8",
+      "name": "AI - Qualify Intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6d72c392-25b7-43de-a8cd-9ff015df8c2d",
+              "name": "intent",
+              "value": "={{ $json.choices[0].message.content.trim().toUpperCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "fb829505-2640-48b0-859e-58822108059b",
+              "name": "contactId",
+              "value": "={{ $('GHL Call & Message Events').item.json.body.contactId }}",
+              "type": "string"
+            },
+            {
+              "id": "ebb8cbf5-c229-4078-9354-f0e3163e2a67",
+              "name": "fullName",
+              "value": "={{ $('GHL Call & Message Events').item.json.body.full_name }}",
+              "type": "string"
+            },
+            {
+              "id": "1844052c-67e2-4660-8ebc-075f058a788a",
+              "name": "phone",
+              "value": "={{ $('GHL Call & Message Events').item.json.body.phone }}",
+              "type": "string"
+            },
+            {
+              "id": "79829004-4e51-4f39-91db-376a7ec3849a",
+              "name": "message",
+              "value": "={{ $('GHL Call & Message Events').item.json.body.body }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "606ba931-1ef2-4b9c-b431-a6b38a6b643d",
+      "name": "Normalise Intent",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1184,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e5285666-8227-46fc-8e4a-d3a4c63e41dc",
+                    "leftValue": "={{ $json.intent }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "HOT"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Hot"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dd69bbcc-47d4-4ab6-acd3-2cfe86fe8839",
+                    "leftValue": "={{ $json.intent }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "WARM"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Warm"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bff2d252-2018-4ae3-94d0-205c1edf484e",
+                    "leftValue": "={{ $json.intent }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "rightValue": "COLD"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Cold"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e59dbc6b-ba0c-498f-ab0a-ace4c4713056",
+      "name": "Route by Intent",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1408,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $json.contactId }}\",\n  \"message\": \"Great \\u2014 here's my live diary, pick whatever suits: BOOKING_LINK_REPLACE_ME\"\n}",
+        "options": {}
+      },
+      "id": "04bd3424-13d1-4028-9ffb-82071e1d2523",
+      "name": "GHL - Send Booking Link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1664,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/opportunities/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"pipelineId\": \"PIPELINE_ID_REPLACE_ME\",\n  \"locationId\": \"LOCATION_ID_REPLACE_ME\",\n  \"pipelineStageId\": \"STAGE_ID_BOOKING_SENT\",\n  \"name\": \"={{ $('Normalise Intent').item.json.fullName }} \\u2014 inbound reply\",\n  \"status\": \"open\",\n  \"contactId\": \"={{ $('Normalise Intent').item.json.contactId }}\",\n  \"monetaryValue\": 0\n}",
+        "options": {}
+      },
+      "id": "abadee18-92b7-4fc7-93a3-0ba224012ebd",
+      "name": "GHL - Create Opportunity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1888,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#new-leads",
+          "mode": "name"
+        },
+        "text": "=:telephone_receiver: Missed-call reply classified *HOT* — {{ $('Normalise Intent').item.json.fullName }} ({{ $('Normalise Intent').item.json.phone }})\n> {{ $('Normalise Intent').item.json.message }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "2bfa4c21-f971-4dbe-a87b-7fb2707b225e",
+      "name": "Slack - Hot Reply",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2112,
+        240
+      ],
+      "webhookId": "3674552b-54f2-4bc1-833f-319b5ca5b765"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $json.contactId }}\",\n  \"message\": \"No problem. I'll send a couple of examples of what we've done for similar businesses \\u2014 shout when the timing's better.\"\n}",
+        "options": {}
+      },
+      "id": "d3d671a5-b55f-42e1-b048-d9d048ccd02a",
+      "name": "GHL - Nurture Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1664,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Normalise Intent').item.json.contactId }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"missed-call-warm\",\n    \"nurture-sequence\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "a0ee31af-6499-441f-8f55-8e6f6af12267",
+      "name": "GHL - Tag: nurture",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1888,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"missed-call-unqualified\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "7a5ecdb3-6f09-453d-b288-63e5132db9a9",
+      "name": "GHL - Tag: unqualified",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1664,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 02 — Missed Call Text Back + AI Qualifier\n\nOne webhook, two event types. Missed call gets an instant text back; an inbound reply is classified against the full conversation and routed three ways.\n\n**Pinned:** trigger, history fetch, AI node.\n\nPoint the GHL webhook at both `InboundMessage.MissedCall` and `InboundMessage`.",
+        "height": 320,
+        "width": 520,
+        "color": 4
+      },
+      "id": "2a88cf00-000f-4bb9-a133-c85fcf051119",
+      "name": "Sticky Note f0e8",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "pinData": {
+    "GHL Call & Message Events": [
+      {
+        "json": {
+          "body": {
+            "type": "InboundMessage",
+            "direction": "inbound",
+            "contactId": "cnt_demo_8842",
+            "conversationId": "conv_demo_5510",
+            "full_name": "Marcus Bell",
+            "phone": "+447700900456",
+            "body": "Yeah how much for a full respray on a Golf?"
+          }
+        }
+      }
+    ],
+    "GHL - Get Conversation History": [
+      {
+        "json": {
+          "messages": [
+            {
+              "direction": "outbound",
+              "body": "Sorry we missed your call — what can we help with?"
+            },
+            {
+              "direction": "inbound",
+              "body": "Yeah how much for a full respray on a Golf?"
+            }
+          ]
+        }
+      }
+    ],
+    "AI - Qualify Intent": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "HOT"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "GHL Call & Message Events": {
+      "main": [
+        [
+          {
+            "node": "Ack GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack GHL": {
+      "main": [
+        [
+          {
+            "node": "Route by Event Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Event Type": {
+      "main": [
+        [
+          {
+            "node": "GHL - Instant Text Back",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Get Conversation History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Instant Text Back": {
+      "main": [
+        [
+          {
+            "node": "GHL - Tag: awaiting-reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Get Conversation History": {
+      "main": [
+        [
+          {
+            "node": "AI - Qualify Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Qualify Intent": {
+      "main": [
+        [
+          {
+            "node": "Normalise Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Intent": {
+      "main": [
+        [
+          {
+            "node": "Route by Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Intent": {
+      "main": [
+        [
+          {
+            "node": "GHL - Send Booking Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Nurture Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Tag: unqualified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Send Booking Link": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Create Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Slack - Hot Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Nurture Reply": {
+      "main": [
+        [
+          {
+            "node": "GHL - Tag: nurture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "93fb2803-e502-42f5-b3dd-5e96ad27dd38",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "PNw7OV7dZB4lT9cz",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:24:14.089Z",
+      "createdAt": "2026-09-02T14:24:14.089Z",
+      "id": "mBjTTpAY4u1gG147",
+      "name": "AI"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

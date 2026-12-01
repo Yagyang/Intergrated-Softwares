@@ -1,0 +1,899 @@
+{
+  "name": "10 — Churn Risk Scoring + Dormant Reactivation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "a907b440-36c1-4594-8a4b-e680e9bcfbe2",
+      "name": "Weekly — Mon 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        32,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/contacts/",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "LOCATION_ID_REPLACE_ME"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "query",
+              "value": "tag:active-client"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cf49aee0-020c-4222-b4a7-2c002d030d75",
+      "name": "GHL - Fetch Active Contacts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "contacts",
+        "options": {}
+      },
+      "id": "1ba5f58b-797c-4083-a021-df8fdd121bb2",
+      "name": "Split Contacts",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        464,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "c4395587-823c-4574-a5e6-02e9cfdbafbc",
+      "name": "Loop Over Contacts",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        688,
+        640
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "d0cfee54-9115-4c83-983b-b58cf8033265",
+      "name": "All Contacts Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        912,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://services.leadconnectorhq.com/conversations/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "LOCATION_ID_REPLACE_ME"
+            },
+            {
+              "name": "contactId",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "limit",
+              "value": "20"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5a3e83a7-07be-4ad4-b1de-03055b4632ec",
+      "name": "GHL - Contact Activity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        912,
+        768
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Engagement model. Recency dominates, volume supports, value weights.\n// Previous score is read from the contact's own custom field, so state\n// lives in the CRM rather than in a separate store.\nconst c = $('Loop Over Contacts').first().json;\nconst convos = $input.first().json.conversations || [];\n\nconst days = Math.round(\n  $now.diff(DateTime.fromISO(c.dateUpdated), 'days').days\n);\n\nconst recency = Math.max(0, 50 - days * 1.5);\nconst volume  = Math.min(30, convos.length * 3);\nconst value   = (c.tags || []).includes('vip') ? 20 : 10;\nconst score   = Math.round(recency + volume + value);\n\nconst prevField = (c.customFields || []).find(f => f.key === 'engagement_score');\nconst prior = Number(prevField?.field_value ?? 50);\nconst delta = score - prior;\n\nreturn [{ json: {\n  id: c.id,\n  firstName: c.firstName,\n  lastName: c.lastName,\n  company: c.companyName,\n  email: c.email,\n  tags: c.tags || [],\n  days, score, prior, delta,\n  atRisk: delta <= -25 && score < 45,\n  dormant: days > 90,\n} }];"
+      },
+      "id": "1d8e8f99-c234-49c8-acad-5e7ffc5dac70",
+      "name": "Score Engagement",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "0b2d0966-82f7-42ab-8178-0c20b80e8d9a",
+                    "leftValue": "={{ $json.atRisk }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true"
+                    },
+                    "rightValue": true
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "At risk"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "995d43d2-52f3-43be-b625-48a9185611bf",
+                    "leftValue": "={{ $json.dormant }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true"
+                    },
+                    "rightValue": true
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Dormant"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "ea124f8a-0d9e-49d1-a340-781beab87221",
+      "name": "Risk Band",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1344,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer OPENAI_API_KEY_REPLACE_ME"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"temperature\": 0.7,\n  \"max_tokens\": 150,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Write one SMS to re-open a conversation with a client who has gone quiet. Max 200 characters. British English. No emojis, no 'just checking in', no apology for bothering them. Reference the gap naturally and end with one easy question. Output the SMS only.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Client: {{ $json.firstName }} {{ $json.lastName }}\\nCompany: {{ $json.company }}\\nDays quiet: {{ $json.days }}\\nEngagement fell from {{ $json.prior }} to {{ $json.score }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "0e877ed9-f965-434f-ace2-769f5e2a752d",
+      "name": "AI - Reactivation Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        560
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"={{ $('Score Engagement').item.json.id }}\",\n  \"message\": \"={{ $json.choices[0].message.content }}\"\n}",
+        "options": {}
+      },
+      "id": "57676e82-175d-4967-8649-28a23f842c8e",
+      "name": "GHL - Send Reactivation SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Score Engagement').item.json.id }}/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\n    \"churn-risk\",\n    \"reactivation-sent\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "3d585198-a1f1-44b7-b55e-9d6922d211a2",
+      "name": "GHL - Tag At Risk",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2048,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Score Engagement').item.json.id }}/tasks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"=Churn risk call \\u2014 {{ $('Score Engagement').item.json.firstName }} {{ $('Score Engagement').item.json.lastName }}\",\n  \"body\": \"=Engagement {{ $('Score Engagement').item.json.prior }} \\u2192 {{ $('Score Engagement').item.json.score }}. {{ $('Score Engagement').item.json.days }} days quiet. Reactivation SMS already sent.\",\n  \"dueDate\": \"={{ $now.plus({ days: 1 }).toISO() }}\",\n  \"completed\": false,\n  \"assignedTo\": \"USER_ID_ACCOUNT_MANAGER\"\n}",
+        "options": {}
+      },
+      "id": "55571b7f-6b9e-4793-b48f-2b398d62aff0",
+      "name": "GHL - Create AM Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2272,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $json.id }}/workflow/WORKFLOW_ID_REACTIVATION",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"eventStartTime\": \"={{ $now.toISO() }}\"\n}",
+        "options": {}
+      },
+      "id": "85ef0cc2-2187-436d-9140-7b67c11b0919",
+      "name": "GHL - Add to Reactivation Workflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "SPREADSHEET_ID_REPLACE_ME",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Dormant",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $now.toFormat('yyyy-MM-dd') }}",
+            "Name": "={{ $('Score Engagement').item.json.firstName }} {{ $('Score Engagement').item.json.lastName }}",
+            "Company": "={{ $('Score Engagement').item.json.company }}",
+            "Days Quiet": "={{ $('Score Engagement').item.json.days }}",
+            "Score": "={{ $('Score Engagement').item.json.score }}"
+          },
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "ae6a229a-a702-4d87-a352-3ee69387e498",
+      "name": "Sheets - Dormant Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1824,
+        784
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "fbb7b7a5-38e4-4da6-80ba-23058f4add62",
+      "name": "Healthy",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://services.leadconnectorhq.com/contacts/{{ $('Score Engagement').item.json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer PIT_REPLACE_ME"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": [\n    {\n      \"key\": \"engagement_score\",\n      \"field_value\": \"={{ $('Score Engagement').item.json.score }}\"\n    },\n    {\n      \"key\": \"engagement_checked\",\n      \"field_value\": \"={{ $now.toISO() }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "e186d05e-7daf-473f-8afe-fbdf543c3cca",
+      "name": "GHL - Persist Score",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2048,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "0006ef78-d0af-44a9-a71f-8a2c7cc454c0",
+      "name": "Throttle — 3s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2272,
+        928
+      ],
+      "webhookId": "95b8df59-7471-4a17-98fd-95ef629e36aa"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "8f7b7a89-af93-479c-a87f-47f4ee953ba1",
+      "name": "Aggregate At-Risk",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#account-management",
+          "mode": "name"
+        },
+        "text": "=:anchor: *Churn risk digest — {{ $now.toFormat('d LLL') }}*\n```{{ $json.data.filter(r => r.atRisk).map(r => `${r.firstName} ${r.lastName} (${r.company}) — ${r.prior} → ${r.score}, ${r.days}d quiet`).join('\\n') || 'Nobody at risk this week.' }}```",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "9ae41320-c50b-42d7-915f-4a1bce30c8ed",
+      "name": "Slack - Churn Digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        368
+      ],
+      "webhookId": "820fd974-c810-4aad-a7ab-0685f726fa98"
+    },
+    {
+      "parameters": {
+        "content": "## 10 — Churn Risk + Dormant Reactivation\n\n**State without a data store.** The previous engagement score is read from and written back to a GHL custom field, so history lives in the CRM where the account manager can see it — not buried in n8n.\n\nLoop runs one contact at a time with a 3-second throttle, keeping you under GHL's 100-per-10-seconds limit.\n\n**Pinned:** contact fetch + activity + AI.",
+        "height": 400,
+        "width": 580,
+        "color": 4
+      },
+      "id": "8dab2185-c842-416f-982e-7b144dbb382d",
+      "name": "Sticky Note 0a97",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "pinData": {
+    "GHL - Fetch Active Contacts": [
+      {
+        "json": {
+          "contacts": [
+            {
+              "id": "cnt_a",
+              "firstName": "Nadia",
+              "lastName": "Okafor",
+              "companyName": "Okafor Clinic",
+              "email": "nadia@okaforclinic.co.uk",
+              "tags": [
+                "active-client",
+                "vip"
+              ],
+              "dateUpdated": "2026-08-28T10:00:00Z",
+              "customFields": [
+                {
+                  "key": "engagement_score",
+                  "field_value": "78"
+                }
+              ]
+            },
+            {
+              "id": "cnt_b",
+              "firstName": "Marcus",
+              "lastName": "Bell",
+              "companyName": "Bell Autos",
+              "email": "marcus@bellautos.co.uk",
+              "tags": [
+                "active-client"
+              ],
+              "dateUpdated": "2026-05-14T10:00:00Z",
+              "customFields": [
+                {
+                  "key": "engagement_score",
+                  "field_value": "71"
+                }
+              ]
+            },
+            {
+              "id": "cnt_c",
+              "firstName": "Sara",
+              "lastName": "Ahmed",
+              "companyName": "Bright Path",
+              "email": "sara@brightpath.co.uk",
+              "tags": [
+                "active-client"
+              ],
+              "dateUpdated": "2026-07-02T10:00:00Z",
+              "customFields": [
+                {
+                  "key": "engagement_score",
+                  "field_value": "64"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "GHL - Contact Activity": [
+      {
+        "json": {
+          "conversations": [
+            {
+              "id": "c1"
+            },
+            {
+              "id": "c2"
+            }
+          ]
+        }
+      }
+    ],
+    "AI - Reactivation Message": [
+      {
+        "json": {
+          "choices": [
+            {
+              "message": {
+                "content": "Marcus — it's been a while since Bell Autos ran anything with us. Are you still doing the summer service push, or has the focus moved?"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Weekly — Mon 07:00": {
+      "main": [
+        [
+          {
+            "node": "GHL - Fetch Active Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Fetch Active Contacts": {
+      "main": [
+        [
+          {
+            "node": "Split Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Contacts": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Contacts": {
+      "main": [
+        [
+          {
+            "node": "All Contacts Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Contact Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Contacts Done": {
+      "main": [
+        [
+          {
+            "node": "Aggregate At-Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate At-Risk": {
+      "main": [
+        [
+          {
+            "node": "Slack - Churn Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Contact Activity": {
+      "main": [
+        [
+          {
+            "node": "Score Engagement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Engagement": {
+      "main": [
+        [
+          {
+            "node": "Risk Band",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk Band": {
+      "main": [
+        [
+          {
+            "node": "AI - Reactivation Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL - Add to Reactivation Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Healthy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Reactivation Message": {
+      "main": [
+        [
+          {
+            "node": "GHL - Send Reactivation SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Send Reactivation SMS": {
+      "main": [
+        [
+          {
+            "node": "GHL - Tag At Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Tag At Risk": {
+      "main": [
+        [
+          {
+            "node": "GHL - Create AM Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Create AM Task": {
+      "main": [
+        [
+          {
+            "node": "GHL - Persist Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Add to Reactivation Workflow": {
+      "main": [
+        [
+          {
+            "node": "Sheets - Dormant Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets - Dormant Log": {
+      "main": [
+        [
+          {
+            "node": "GHL - Persist Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Healthy": {
+      "main": [
+        [
+          {
+            "node": "GHL - Persist Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL - Persist Score": {
+      "main": [
+        [
+          {
+            "node": "Throttle — 3s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Throttle — 3s": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "1d04de68-ca2b-4431-84b0-a01269349c52",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "NTzR9EP3og8CFDt6",
+  "tags": [
+    {
+      "updatedAt": "2026-09-02T14:26:35.922Z",
+      "createdAt": "2026-09-02T14:26:35.922Z",
+      "id": "lhmTyyL4Z1oL8LKQ",
+      "name": "Retention"
+    },
+    {
+      "updatedAt": "2026-09-02T14:23:46.701Z",
+      "createdAt": "2026-09-02T14:23:46.701Z",
+      "id": "mVCiHcBAiaYJ3wXr",
+      "name": "GHL"
+    }
+  ]
+}

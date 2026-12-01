@@ -1,0 +1,674 @@
+{
+  "name": "Website Inquiries — Intake, Dedupe, Priority, SLA Follow-up",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-inquiry",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d316f144-9b77-4fcb-8963-eca65bd257c4",
+      "name": "Website form submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        736,
+        560
+      ],
+      "webhookId": "website-inquiry"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {}
+      },
+      "id": "f6af5dc8-370f-4b1e-a989-3fb308940d95",
+      "name": "Answer the form first",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalise and validate before anything else touches the data.\nconst b = $json.body || $json;\n\nconst clean = s => String(s ?? '').trim();\nconst lower = s => clean(s).toLowerCase();\nconst digits = s => clean(s).replace(/\\D/g, '');\nconst EMAIL = /^[^@\\s]+@[^@\\s.]+\\.[^@\\s]{2,}$/;\n\nconst email = lower(b.email);\nconst name  = clean(b.name || `${clean(b.first_name)} ${clean(b.last_name)}`);\nconst phone = digits(b.phone);\n\nconst problems = [];\nif (!name) problems.push('no name');\nif (!email) problems.push('no email');\nelse if (!EMAIL.test(email)) problems.push(`email not valid: ${email}`);\n\n// crude but effective bot check: a hidden field that should always be empty\nif (clean(b.website_url)) problems.push('honeypot filled');\n\nreturn [{ json: {\n  inquiry_id: 'INQ-' + Date.now().toString(36).toUpperCase(),\n  name,\n  first_name: name.split(' ')[0] || 'there',\n  email,\n  phone,\n  company: clean(b.company),\n  service: clean(b.service || b.subject),\n  message: clean(b.message).slice(0, 4000),\n  budget_raw: clean(b.budget),\n  source: clean(b.source || b.utm_source || 'website'),\n  submitted_at: new Date().toISOString(),\n  valid: problems.length === 0,\n  problems: problems.join(' · ')\n}}];"
+      },
+      "id": "08e6a4ff-db8e-4c4a-9de0-0907e1b0c34a",
+      "name": "Clean and validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "v1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ec2827a8-d1ad-4802-a7c4-d422e48f1de3",
+      "name": "Usable submission?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1408,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Rejected",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "2120dba5-fb23-47a5-9d8b-acb4d0e71fe1",
+      "name": "Log the rejected ones",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1632,
+        752
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inquiries",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "0fd872f9-5e41-409e-9f36-6712a7cf31f6",
+      "name": "Read existing inquiries",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1632,
+        560
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Duplicate check, then priority. Both in one place so the rules are readable.\n\nconst inq  = $('Clean and validate').first().json;\nconst rows = $input.all().map(i => i.json).filter(r => r && r.email);\n\nconst lower = s => String(s || '').trim().toLowerCase();\nconst digits = s => String(s || '').replace(/\\D/g, '');\n\n// same person if the email matches, or the phone matches and we have one\nconst prior = rows.filter(r =>\n  lower(r.email) === inq.email ||\n  (inq.phone.length >= 9 && digits(r.phone) === inq.phone)\n);\n\nconst recent = prior.filter(r => {\n  const d = new Date(r.submitted_at);\n  return !isNaN(d) && (Date.now() - d) < 30 * 86400000;\n});\n\n// ---- priority ----------------------------------------------------\n// Each rule is one line and one reason, so the client can change them\n// without reading code.\nconst URGENT_WORDS = ['urgent', 'asap', 'emergency', 'today', 'leak', 'broken', 'not working', 'no heating'];\nconst HIGH_VALUE   = ['commercial', 'multiple', 'contract', 'ongoing', 'annual'];\n\nconst text = `${inq.service} ${inq.message}`.toLowerCase();\nconst budget = Number(String(inq.budget_raw).replace(/[^0-9.]/g, '')) || 0;\n\nlet score = 0;\nconst reasons = [];\n\nif (URGENT_WORDS.some(w => text.includes(w))) { score += 3; reasons.push('urgent language'); }\nif (HIGH_VALUE.some(w => text.includes(w)))   { score += 2; reasons.push('commercial or repeat work'); }\nif (budget >= 5000)                           { score += 3; reasons.push(`stated budget ${inq.budget_raw}`); }\nelse if (budget >= 1000)                      { score += 1; reasons.push(`stated budget ${inq.budget_raw}`); }\nif (inq.phone)                                { score += 1; reasons.push('left a phone number'); }\nif (inq.company)                              { score += 1; reasons.push('business enquiry'); }\nif (recent.length)                            { score += 2; reasons.push(`${recent.length} previous enquiry in the last 30 days`); }\n\nconst priority = score >= 5 ? 'High' : score >= 3 ? 'Medium' : 'Standard';\n\nreturn [{ json: {\n  ...inq,\n  is_duplicate: recent.length > 0,\n  duplicate_of: recent[0]?.inquiry_id || '',\n  previous_count: prior.length,\n  priority,\n  priority_score: score,\n  priority_reasons: reasons.join(' · ') || 'nothing flagged',\n  status: 'New',\n  owner: '',\n  handled_at: '',\n  reminder_sent_at: ''\n}}];"
+      },
+      "id": "f6b83fd2-7e65-44f7-89e9-b0f313347a58",
+      "name": "Check duplicates and score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1856,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inquiries",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "3ddc4474-792a-4355-8a59-6a59dbcfada7",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2080,
+        560
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "sendTo": "TEAM_EMAIL",
+        "subject": "={{ $('Check duplicates and score').item.json.priority === 'High' ? '[HIGH] ' : '' }}New enquiry — {{ $('Check duplicates and score').item.json.name }}{{ $('Check duplicates and score').item.json.company ? ', ' + $('Check duplicates and score').item.json.company : '' }}",
+        "emailType": "text",
+        "message": "={{ $('Check duplicates and score').item.json.priority }} priority — {{ $('Check duplicates and score').item.json.priority_reasons }}\n\n{{ $('Check duplicates and score').item.json.name }}\n{{ $('Check duplicates and score').item.json.email }}\n{{ $('Check duplicates and score').item.json.phone }}\n{{ $('Check duplicates and score').item.json.company }}\n\nService: {{ $('Check duplicates and score').item.json.service }}\nBudget: {{ $('Check duplicates and score').item.json.budget_raw }}\nSource: {{ $('Check duplicates and score').item.json.source }}\n\n{{ $('Check duplicates and score').item.json.message }}\n\n{{ $('Check duplicates and score').item.json.is_duplicate ? 'NOTE: this person also enquired recently (' + $('Check duplicates and score').item.json.duplicate_of + ')' : '' }}\n\nReference {{ $('Check duplicates and score').item.json.inquiry_id }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7f903126-c989-4b77-becc-d6bf96feb5b4",
+      "name": "Notify the team",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2304,
+        464
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "700e7264-5324-4117-b84a-49290967f44e",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Check duplicates and score').item.json.email }}",
+        "subject": "=We've got your enquiry — {{ $('Check duplicates and score').item.json.inquiry_id }}",
+        "emailType": "text",
+        "message": "=Hi {{ $('Check duplicates and score').item.json.first_name }},\n\nThanks for getting in touch. Your enquiry has reached us and someone will come back to you within two working days.\n\nWhat you sent:\n{{ $('Check duplicates and score').item.json.message }}\n\nIf anything changes in the meantime, reply to this email and it will reach the same person.\n\nReference {{ $('Check duplicates and score').item.json.inquiry_id }}\n\nBest,\nThe team",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0c7d4955-d209-4da8-812d-85d7e1886e0e",
+      "name": "Confirm to the customer",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2304,
+        656
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "f6070cb2-6f98-4e3e-bf75-4cba7f529ffd",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      },
+      "id": "7f26cddf-eb40-4be4-a80f-4b6223eb3669",
+      "name": "Every morning at 9:15",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        736,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inquiries",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "7eaeabc4-88b7-4f70-ba20-c5f8e64b7dd3",
+      "name": "Read the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        960,
+        976
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Two BUSINESS days, not two calendar days. An enquiry that lands on Friday\n// afternoon is not late on Sunday.\n\nconst rows = $input.all().map(i => i.json);\n\nconst businessDaysBetween = (from, to) => {\n  let d = new Date(from), n = 0;\n  d.setHours(0, 0, 0, 0);\n  const end = new Date(to); end.setHours(0, 0, 0, 0);\n  while (d < end) {\n    d.setDate(d.getDate() + 1);\n    const day = d.getDay();\n    if (day !== 0 && day !== 6) n++;\n  }\n  return n;\n};\n\nconst now = new Date();\nconst OPEN = ['new', 'open', ''];\n\nconst overdue = rows.filter(r => {\n  const status = String(r.status || '').trim().toLowerCase();\n  if (!OPEN.includes(status)) return false;        // already handled\n  if (r.handled_at) return false;\n  if (r.reminder_sent_at) return false;            // one reminder only\n  const submitted = new Date(r.submitted_at);\n  if (isNaN(submitted)) return false;\n  return businessDaysBetween(submitted, now) >= 2;\n});\n\n// most valuable first\nconst rank = { High: 0, Medium: 1, Standard: 2 };\noverdue.sort((a, b) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3));\n\nconsole.log(`overdue: ${overdue.length} of ${rows.length}`);\nif (!overdue.length) return [];\n\nreturn [{ json: {\n  count: overdue.length,\n  high: overdue.filter(r => r.priority === 'High').length,\n  list: overdue.map(r => `${r.priority.padEnd(8)} ${r.inquiry_id}  ${r.name}  ${r.email}  ${r.service || ''}  (${businessDaysBetween(new Date(r.submitted_at), now)} business days)`).join('\\n'),\n  ids: overdue.map(r => r.inquiry_id)\n}}];"
+      },
+      "id": "a5eadb8a-153d-4640-a7c4-beebc065869e",
+      "name": "Find anything untouched",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "TEAM_EMAIL",
+        "subject": "={{ $json.count }} enquiries waiting more than two business days{{ $json.high ? ' (' + $json.high + ' high priority)' : '' }}",
+        "emailType": "text",
+        "message": "=These have had no reply in two business days:\n\n{{ $json.list }}\n\nMark the status in the sheet once handled and they will drop off this list.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "47f4c082-4b82-4425-8c54-ccda52663f61",
+      "name": "Send the reminder",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1408,
+        976
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "webhookId": "efb55e29-dc6f-4b80-b457-7012cf321467",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark each chased row so it is never chased twice.\nconst now = new Date().toISOString();\nreturn $json.ids.map(id => ({ json: { inquiry_id: id, status: 'Awaiting response', reminder_sent_at: now } }));"
+      },
+      "id": "d08d5be5-1d7b-435f-b716-86a81c1f0d29",
+      "name": "Mark them chased",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inquiries",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "inquiry_id"
+          ],
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "540eca20-0d02-4e49-aa9f-b05db7fba3ef",
+      "name": "Update the sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1856,
+        976
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {},
+      "id": "050094fa-0e1d-4d0a-9f4b-fcfbbfc61e80",
+      "name": "Something failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        736,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst msg = String(e.execution?.error?.message || 'unknown').slice(0, 800);\nconst low = msg.toLowerCase();\n\nlet advice = 'Open the execution and check the failing node.';\nif (low.includes('credential') || low.includes('unauthorized') || low.includes('invalid_grant'))\n  advice = 'Reauthorise the Google or Gmail connection in n8n.';\nelse if (low.includes('quota') || low.includes('rate'))\n  advice = 'API quota hit. It will clear, but check how many enquiries came in.';\nelse if (low.includes('timeout'))\n  advice = 'Sheets or Gmail was slow. Usually clears on its own, retry the execution.';\n\nreturn [{ json: {\n  logged_at: new Date().toISOString(),\n  workflow: e.workflow?.name || '',\n  node: e.execution?.lastNodeExecuted || '',\n  error_message: msg,\n  advice,\n  execution_url: e.execution?.url || ''\n}}];"
+      },
+      "id": "f0efaaa8-6fb0-484b-b713-ff4b24676452",
+      "name": "Explain the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Errors",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "f4952184-e3ea-40ca-9322-10c1475f5952",
+      "name": "Log it",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1184,
+        1200
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "TEAM_EMAIL",
+        "subject": "=Inquiry workflow failed at {{ $json.node }}",
+        "emailType": "text",
+        "message": "={{ $json.error_message }}\n\nWhat to do: {{ $json.advice }}\n\n{{ $json.execution_url }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e22e7b8e-5c20-44f2-8c5e-b491fab2b955",
+      "name": "Tell someone",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1408,
+        1200
+      ],
+      "webhookId": "d9d0a979-ed89-4813-aaaa-b8fc032fd23b",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "b26369d2-2282-4a12-b624-e0b1ef23d39b",
+      "name": "Run test cases",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        736,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Six submissions covering every branch. Run this, then check the sheet.\nreturn [\n  { json: { body: { name: 'Dana Whitfield', email: 'dana@northgateroofing.com', phone: '07700900123', company: 'Northgate Roofing', service: 'Commercial roof survey', message: 'We have an urgent leak across two units, need someone today.', budget: '8000', source: 'google' } } },\n  { json: { body: { name: 'Sam Okafor', email: 'sam.okafor@gmail.com', phone: '', service: 'Quote', message: 'Just pricing up some work for next year, no rush.', budget: '', source: 'website' } } },\n  { json: { body: { name: 'Dana Whitfield', email: 'dana@northgateroofing.com', phone: '07700900123', service: 'Following up', message: 'Sent one earlier, checking it arrived.', budget: '8000' } } },\n  { json: { body: { name: 'Priya Nair', email: 'not-an-email', phone: '07700900999', message: 'Interested in a quote.' } } },\n  { json: { body: { name: '', email: '', message: 'nothing here' } } },\n  { json: { body: { name: 'Bot', email: 'bot@spam.io', message: 'cheap backlinks', website_url: 'http://spam.io' } } }\n];"
+      },
+      "id": "1df5976e-d76d-4784-a390-b07bb15fa1e1",
+      "name": "Six test submissions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        752
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Website form submitted": {
+      "main": [
+        [
+          {
+            "node": "Answer the form first",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the form first": {
+      "main": [
+        [
+          {
+            "node": "Clean and validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean and validate": {
+      "main": [
+        [
+          {
+            "node": "Usable submission?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usable submission?": {
+      "main": [
+        [
+          {
+            "node": "Read existing inquiries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log the rejected ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read existing inquiries": {
+      "main": [
+        [
+          {
+            "node": "Check duplicates and score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check duplicates and score": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Notify the team",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Confirm to the customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every morning at 9:15": {
+      "main": [
+        [
+          {
+            "node": "Read the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the sheet": {
+      "main": [
+        [
+          {
+            "node": "Find anything untouched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find anything untouched": {
+      "main": [
+        [
+          {
+            "node": "Send the reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send the reminder": {
+      "main": [
+        [
+          {
+            "node": "Mark them chased",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark them chased": {
+      "main": [
+        [
+          {
+            "node": "Update the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something failed": {
+      "main": [
+        [
+          {
+            "node": "Explain the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain the failure": {
+      "main": [
+        [
+          {
+            "node": "Log it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log it": {
+      "main": [
+        [
+          {
+            "node": "Tell someone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run test cases": {
+      "main": [
+        [
+          {
+            "node": "Six test submissions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Six test submissions": {
+      "main": [
+        [
+          {
+            "node": "Clean and validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5b57a7c6-c911-4582-9623-c6cfa55a4b62",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "5akYxqWbFD9MWLZA",
+  "tags": []
+}

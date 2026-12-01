@@ -1,0 +1,730 @@
+{
+  "name": "Marketer Ops - Four Automations",
+  "nodes": [
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-6",
+          "cachedResultName": "claude-sonnet-4-6"
+        },
+        "options": {
+          "maxTokensToSample": 1500,
+          "temperature": 0.2
+        }
+      },
+      "id": "ddb842ee-28ae-4e42-a76e-3cec41c20a4c",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        2688,
+        1488
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "dTp6rgpPjxTaG9KM",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clean-dictation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "25820346-286c-43a9-b6e1-db8e4d866312",
+      "name": "Dictation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        1360
+      ],
+      "webhookId": "35906331-7aa2-48f4-ba02-a73be4df18e7"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $json.body || {}; return [{ json: { text: b.text || b.transcript || $json.text || '' } }];"
+      },
+      "id": "c394a50d-dd27-4053-a161-2d2f8acd2b2a",
+      "name": "Read Dictation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        1360
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You tighten dictated text. Keep the meaning and the person's voice. Remove filler, repetition and false starts. Fix grammar only where it blocks reading. Do not add anything. No em dashes. Return only the cleaned text."
+            }
+          ]
+        }
+      },
+      "id": "6a52ead3-b59c-45ca-a70a-a194adf4ac79",
+      "name": "Clean Dictation",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        2608,
+        1248
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { cleaned: ($json.text || '').trim() } }];"
+      },
+      "id": "0dd45246-39fc-4ae9-9b53-4bbbe1db74a8",
+      "name": "Cleaned Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3024,
+        1360
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ cleaned: $json.cleaned }) }}",
+        "options": {}
+      },
+      "id": "c5d06456-62bf-46be-96c1-37f5d7d61943",
+      "name": "Return Cleaned Text",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3376,
+        1360
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 15,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment filename:pdf (subject:invoice OR subject:receipt OR subject:bill) -label:invoiced"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "e4a1700f-16d4-4a40-ba4d-7deb7d1ba6d8",
+      "name": "Invoice Email Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [
+        2160,
+        2208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const bin = item.binary || {};\n  for (const key of Object.keys(bin)) {\n    const b = bin[key]; const name = (b.fileName || '').toLowerCase();\n    if (!((b.mimeType || '').includes('pdf') || name.endsWith('.pdf'))) continue;\n    out.push({ json: { fileName: b.fileName || `${key}.pdf`, from: item.json.from, subject: item.json.subject, messageId: item.json.id }, binary: { data: b } });\n  }\n}\nreturn out;"
+      },
+      "id": "87cb2485-4722-45d4-8c62-5abdac653ee7",
+      "name": "Split PDF Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        2208
+      ]
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_INVOICE_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "id": "c0dc97b7-906d-4472-9c7a-bdbdbc3f33d1",
+      "name": "Upload to Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2608,
+        2208
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Split PDF Attachments').item.json.messageId }}",
+        "labelIds": [
+          "REPLACE_LABEL_ID_invoiced"
+        ]
+      },
+      "id": "f5326e37-5935-4f63-ae52-3f4d64896b6f",
+      "name": "Label as Invoiced",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2832,
+        2208
+      ],
+      "webhookId": "0f9ea873-3939-4aea-81a9-873e1f083d25",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "0 14 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "40576760-e2a7-4a36-845e-76a1e841a6aa",
+      "name": "Digest Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        1696
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "query": "=@me after:{{ $now.minus({hours: 6}).toFormat('yyyy-MM-dd') }}",
+        "limit": 30,
+        "options": {}
+      },
+      "id": "306c1eb8-c608-4dc1-b02d-702e9b749b23",
+      "name": "Slack Mentions",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2384,
+        1600
+      ],
+      "webhookId": "76ab878f-f610-4366-94e8-f7c59a67c7cd",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "limit": 30,
+        "filters": {
+          "q": "is:unread newer_than:6h -category:promotions -category:social"
+        }
+      },
+      "id": "34ed0796-3d64-4754-abf3-95b81c1bdbbd",
+      "name": "Work Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2384,
+        1792
+      ],
+      "webhookId": "96024a44-cc7f-43cc-947a-e23fc9ef13c1",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "f03fbab2-0b8a-4ff9-a3a2-1c87e9697375",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2672,
+        1696
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst lines = items.map(m => {\n  const isSlack = m.source === 'slack' || !!m.permalink;\n  if (isSlack) return `- [Slack] ${m.from || m.username || m.user || 'someone'} in #${m.channel && m.channel.name ? m.channel.name : (m.channel || 'dm')}: ${(m.text || '').slice(0, 300)}\\n  ${m.permalink || ''}`;\n  const h = m.headers || {};\n  return `- [Email] ${m.from || h.from || 'unknown'}: ${m.subject || h.subject || '(no subject)'} — ${(m.snippet || '').slice(0, 200)}\\n  https://mail.google.com/mail/u/0/#inbox/${m.threadId || m.id}`;\n});\nreturn [{ json: { text: lines.join('\\n') || 'No messages in this window.', count: items.length } }];"
+      },
+      "id": "3f0ba800-d63a-4661-85bb-9c76b9a49d06",
+      "name": "Combine Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3024,
+        1696
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You write a short digest for a busy marketer. For each item: who reached out and what they want, one line, then the link exactly as given on the next line. Slack first, then email. Plain text, no headers, no preamble. If there are no items say so in one line."
+            }
+          ]
+        }
+      },
+      "id": "6b1b98a7-863d-4e50-9f72-87cf1c49437d",
+      "name": "Write Digest",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        3312,
+        1696
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });\nreturn [{ json: { text: `Digest ${when}\\n\\n${($json.text || '').trim()}` } }];"
+      },
+      "id": "1e259539-617c-45b5-b4db-fa73c6138982",
+      "name": "Format Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3664,
+        1696
+      ]
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_YOUR_SLACK_USER_ID"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "03c7c9c3-b5a3-4b53-9b7c-df0deea4f316",
+      "name": "DM Digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        3888,
+        1696
+      ],
+      "webhookId": "0bd3cc19-cedc-486f-9626-681552a136aa"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_MEET_NOTES_FOLDER_ID"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "id": "512611fd-27f9-471a-afe8-938ff271f720",
+      "name": "New Meet Notes Doc",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        2160,
+        1984
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "={{ $json.id }}"
+      },
+      "id": "fa6a2bbb-27aa-4671-b618-d060f403fced",
+      "name": "Get Doc",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        1984
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { content: $json.content || $json.text || JSON.stringify($json).slice(0, 8000) } }];"
+      },
+      "id": "df53b4d6-d8eb-46c0-a1fa-f5071aa1a03d",
+      "name": "Read Doc Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        1984
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.content }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Write a meeting recap in this exact structure: one line on purpose, three to five bullets of decisions, bullets of action items with owner in brackets, one line on next step. Plain text. No em dashes. No preamble."
+            }
+          ]
+        }
+      },
+      "id": "9c147c32-ea22-46c5-918e-992b8ab6ef19",
+      "name": "Write Recap",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        2960,
+        1984
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { text: `Recap ready. Forward to #marketing or a person.\\n\\n${($json.text || '').trim()}` } }];"
+      },
+      "id": "40cb35ab-0a84-4be5-bbf8-97a16b724e9f",
+      "name": "Format Recap",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3376,
+        1984
+      ]
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_YOUR_SLACK_USER_ID"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "fe34e59f-fb7b-48b7-81df-985bf0f2caa8",
+      "name": "DM Recap",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        3664,
+        1984
+      ],
+      "webhookId": "cca9c75e-4106-4474-bd6f-f2691cc22f07"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Clean Dictation",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Write Digest",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Write Recap",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dictation Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read Dictation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Dictation": {
+      "main": [
+        [
+          {
+            "node": "Clean Dictation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Dictation": {
+      "main": [
+        [
+          {
+            "node": "Cleaned Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cleaned Text": {
+      "main": [
+        [
+          {
+            "node": "Return Cleaned Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice Email Trigger": {
+      "main": [
+        [
+          {
+            "node": "Split PDF Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split PDF Attachments": {
+      "main": [
+        [
+          {
+            "node": "Upload to Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Drive": {
+      "main": [
+        [
+          {
+            "node": "Label as Invoiced",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest Schedule": {
+      "main": [
+        [
+          {
+            "node": "Slack Mentions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Work Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Mentions": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work Email": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Combine Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Items": {
+      "main": [
+        [
+          {
+            "node": "Write Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Digest": {
+      "main": [
+        [
+          {
+            "node": "Format Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Digest": {
+      "main": [
+        [
+          {
+            "node": "DM Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Meet Notes Doc": {
+      "main": [
+        [
+          {
+            "node": "Get Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Doc": {
+      "main": [
+        [
+          {
+            "node": "Read Doc Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Doc Text": {
+      "main": [
+        [
+          {
+            "node": "Write Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Recap": {
+      "main": [
+        [
+          {
+            "node": "Format Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Recap": {
+      "main": [
+        [
+          {
+            "node": "DM Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "a15b9d79-b0a0-4cb6-bf30-7ae17fa2dcf4",
+  "meta": {
+    "instanceId": "45997d12b1ee8acfa90131cbb0046bd0330acfed3a28642d6a819ed3d0fddf84"
+  },
+  "nodeGroups": [],
+  "id": "wCYyA2tQLrTiRr8I",
+  "tags": [
+    {
+      "updatedAt": "2026-08-29T18:53:31.023Z",
+      "createdAt": "2026-08-29T18:53:31.023Z",
+      "id": "4OMP7TdfTMyzx0BS",
+      "name": "ysynapse"
+    },
+    {
+      "updatedAt": "2026-09-02T16:41:22.059Z",
+      "createdAt": "2026-09-02T16:41:22.059Z",
+      "id": "D68nEtRk03PzPYmZ",
+      "name": "demo"
+    },
+    {
+      "updatedAt": "2026-09-02T16:37:19.977Z",
+      "createdAt": "2026-09-02T16:37:19.977Z",
+      "id": "hDTieULQShm58ggE",
+      "name": "ops-automation"
+    },
+    {
+      "updatedAt": "2026-09-02T16:37:19.939Z",
+      "createdAt": "2026-09-02T16:37:19.939Z",
+      "id": "oHP1JmcG3f77lPys",
+      "name": "upwork"
+    }
+  ]
+}
